@@ -748,11 +748,21 @@
     sheet = { id, el, focus: focus || null, sig: '' };
     renderSheet();
   }
+  // A later version of a place repeats older facts; fold paragraphs the team has already read there.
+  function entryText(o) {
+    const seen = new Set();
+    for (const p of S.opens) if (p.loc === o.loc && p.mode === o.mode && p.ver < o.ver) p.body.text.split(/\n{2,}/).forEach(x => seen.add(x.trim()));
+    const all = o.body.text.split(/\n{2,}/);
+    const known = all.filter(x => seen.has(x.trim()));
+    if (!known.length || known.length === all.length) return paras(o.body.text);
+    return [paras(all.filter(x => !seen.has(x.trim())).join('\n\n')),
+      h('details', { class: 'again' }, h('summary', null, 'Уже слышали в прошлый раз'), paras(known.join('\n\n')))];
+  }
   function entry(o) {
     return h('article', { class: 'result' + (o.body.dead ? ' dead' : ''), 'data-ev': o.ev.id },
       h('small', null, `${o.mode === 'visit' ? 'Поездка' : 'Звонок'} · ${nameOf(o.ev.by)}${o.ev.ch ? ` · ${o.ev.ch === FINAL ? 'финал' : 'глава ' + o.ev.ch}` : ''}`),
       o.body.img ? picture(o.body.img, o.loc.name) : null,
-      paras(o.body.text),
+      entryText(o),
       o.drinker ? h('p', { class: 'drinker' }, `Тупик. Глоток: ${nameOf(o.drinker)}`) : null);
   }
   function go(loc, mode, again) {
@@ -820,7 +830,7 @@
       const li = h('li', { class: 'note' + (o.body.dead ? ' dead' : '') + (isOpen ? '' : ' clip'), 'data-ev': id },
         h('button', { class: 'note-head', onclick: () => openPlace(o.loc.id, id) },
           h('b', null, o.loc.name), h('small', null, `${o.mode === 'visit' ? 'Поездка' : 'Звонок'} · ${nameOf(o.ev.by)}${o.body.dead ? ' · тупик' : ''}`)),
-        h('div', { class: 'note-body' }, o.body.img ? picture(o.body.img, o.loc.name) : null, paras(o.body.text)),
+        h('div', { class: 'note-body' }, o.body.img ? picture(o.body.img, o.loc.name) : null, entryText(o)),
         long && !q ? h('button', { class: 'more' }, isOpen ? 'Свернуть' : 'Читать полностью') : null);
       li.querySelector('.more')?.addEventListener('click', () => {
         if (ui.expanded.has(id)) ui.expanded.delete(id); else ui.expanded.add(id);

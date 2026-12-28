@@ -222,3 +222,5 @@ svg.map .pin.sel circle { stroke: #ffcf5a; stroke-width: 4; }
 .zoom { position: absolute; right: 10px; bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
 .zoom button { width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--line); background: #1f1915ee; font-size: 1.35rem; line-height: 1; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+details.again { margin: 0 0 10px; opacity: .72; }
+details.again > summary { cursor: pointer; font: .78rem var(--mono); padding: 6px 0; }
