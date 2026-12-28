@@ -93,7 +93,9 @@
         const loc = LOC.get(e.loc);
         if (!loc || (e.mode !== 'visit' && e.mode !== 'call') || (e.ver && !loc[e.mode].some(v => v.from === e.ver))) continue;
         const o = { ev: e, loc, mode: e.mode, ver: e.ver, body: content(loc, e.mode, e.ver), drinker: null };
-        if (o.body.dead && s.players.length) {
+        // opened again with nothing new since the earlier visit: no sip
+        o.repeat = s.opens.some(p => p.loc === loc && p.mode === o.mode && p.ver >= o.ver);
+        if (o.body.dead && !o.repeat && s.players.length) {
           const i = s.players.indexOf(lastDrinker);
           o.drinker = lastDrinker = s.players[(i + 1) % s.players.length];
         }
@@ -330,7 +332,7 @@
       else if (e.type === 'open') {
         const o = S.openById.get(id);
         if (!o) continue;
-        const action = `${who} ${o.mode === 'visit' ? 'поехал(а)' : 'позвонил(а)'}: ${o.loc.name}`;
+        const action = `${who} ${o.mode === 'visit' ? 'поехал(а)' : 'позвонил(а)'}: ${o.loc.name}${o.repeat ? ' · ничего нового' : ''}`;
         if (!mine) {
           if (!o.drinker) toast(action, () => openPlace(o.loc.id, id));
           if (ui.tab !== 'log') { ui.unread++; updateBadges(); }
@@ -696,10 +698,13 @@
   const SORTED = LOCS.slice().sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   const DISTRICTS = Array.from(new Set(LOCS.map(l => l.district).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ru'));
   const digits = s => s.replace(/\D/g, '');
+  // each address has exactly one action
+  const actionOf = loc => (loc.call.length ? 'call' : 'visit');
+  const chapterOf = o => o.ev.ch || 1;
   function placeStatus(loc) {
     const opened = S.opens.filter(o => o.loc === loc);
-    return { opened, visit: opened.some(o => o.mode === 'visit'), call: opened.some(o => o.mode === 'call'),
-      dead: opened.length && opened.every(o => o.body.dead) };
+    // state for markers: '' never opened, 'seen' in the current chapter, 'old' only in earlier ones
+    return { opened, state: !opened.length ? '' : opened.some(o => chapterOf(o) === S.chapter) ? 'seen' : 'old' };
   }
   function buildDirectory() {
     const search = h('input', { type: 'search', class: 'search', placeholder: 'Имя, улица, телефон…', value: ui.q, autocomplete: 'off',
@@ -728,12 +733,11 @@
       const first = l.name.replace(/^[«"'(]+/, '').charAt(0).toUpperCase();
       if (first !== letter) { letter = first; rows.push(h('li', { class: 'letter' }, letter)); }
       const st = placeStatus(l);
-      rows.push(h('li', null, h('button', { class: 'place' + (st.dead ? ' dead' : ''), 'data-loc': l.id, onclick: () => openPlace(l.id) },
+      rows.push(h('li', null, h('button', { class: 'place ' + st.state, 'data-loc': l.id, onclick: () => openPlace(l.id) },
         h('span', { class: 'pname' }, l.name),
         h('span', { class: 'paddr' }, `${l.address} · ${l.district}`),
         h('span', { class: 'pmeta' }, h('span', null, l.cat), h('span', null, l.phone)),
-        st.opened.length ? h('span', { class: 'marks' },
-          st.visit ? h('em', null, 'были') : null, st.call ? h('em', null, 'звонили') : null) : null)));
+        st.opened.length ? h('span', { class: 'marks' }, h('em', null, actionOf(l) === 'visit' ? 'были' : 'звонили')) : null)));
     }
     ul.replaceChildren(...(rows.length ? rows : [h('li', { class: 'empty' }, 'Никого не нашлось.')]));
   }
@@ -750,6 +754,11 @@
   }
   // A later version of a place repeats older facts; fold paragraphs the team has already read there.
   function entryText(o) {
+    if (o.repeat) {
+      return [h('p', { class: 'nothing' }, 'Ничего нового.'),
+        h('details', { class: 'again' }, h('summary', null, o.mode === 'visit' ? 'Что было в прошлый раз' : 'Что сказали в прошлый раз'),
+          o.body.img ? picture(o.body.img, o.loc.name) : null, paras(o.body.text))];
+    }
     const seen = new Set();
     for (const p of S.opens) if (p.loc === o.loc && p.mode === o.mode && p.ver < o.ver) p.body.text.split(/\n{2,}/).forEach(x => seen.add(x.trim()));
     const all = o.body.text.split(/\n{2,}/);
@@ -761,7 +770,7 @@
   function entry(o) {
     return h('article', { class: 'result' + (o.body.dead ? ' dead' : ''), 'data-ev': o.ev.id },
       h('small', null, `${o.mode === 'visit' ? 'Поездка' : 'Звонок'} · ${nameOf(o.ev.by)}${o.ev.ch ? ` · ${o.ev.ch === FINAL ? 'финал' : 'глава ' + o.ev.ch}` : ''}`),
-      o.body.img ? picture(o.body.img, o.loc.name) : null,
+      o.body.img && !o.repeat ? picture(o.body.img, o.loc.name) : null,
       entryText(o),
       o.drinker ? h('p', { class: 'drinker' }, `Тупик. Глоток: ${nameOf(o.drinker)}`) : null);
   }
@@ -769,7 +778,7 @@
     const verb = mode === 'visit' ? 'Едем' : 'Звоним';
     dialog(`${verb}${again ? ' снова' : ''}?`, `${loc.name}, ${mode === 'visit' ? loc.address : loc.phone}. Увидит вся команда.`, mode === 'visit' ? 'Поехали' : 'Звоним', () => {
       const ver = versionFor(loc, mode, S.chapter);
-      const id = `o-${loc.id}-${mode}-${ver}`;
+      const id = `o-${loc.id}-${mode}-${ver}-${S.chapter}`;
       emit({ id, type: 'open', loc: loc.id, mode, ver, ch: S.chapter });
       if (sheet && sheet.id === loc.id) { sheet.focus = id; sheet.sig = ''; renderSheet(); }
     });
@@ -781,24 +790,21 @@
     const sig = [S.chapter, sheet.focus, opened.map(o => o.ev.id + o.drinker + o.ev.by).join()].join('/');
     if (sig === sheet.sig) return;
     sheet.sig = sig;
-    const actions = ['visit', 'call'].map(mode => {
-      const ver = versionFor(loc, mode, S.chapter);
-      const mine = opened.filter(o => o.mode === mode);
-      const current = mine.find(o => o.ver >= ver);
-      const base = mode === 'visit' ? 'Поехать' : 'Позвонить';
-      if (current) {
-        return h('button', { class: 'btn done', 'data-act': mode, onclick: () => { sheet.focus = current.ev.id; sheet.sig = ''; renderSheet(); } },
-          mode === 'visit' ? 'Перечитать поездку' : 'Перечитать звонок');
-      }
-      return h('button', { class: 'btn primary', 'data-act': mode, onclick: () => go(loc, mode, mine.length > 0) }, mine.length ? base + ' снова' : base);
-    });
+    const mode = actionOf(loc);
+    const current = opened.find(o => chapterOf(o) === S.chapter);
+    const base = mode === 'visit' ? 'Поехать' : 'Позвонить';
+    // every place from an earlier chapter gets the same "again" button, so it never hints where there is news
+    const action = current
+      ? h('button', { class: 'btn done', 'data-act': mode, onclick: () => { sheet.focus = current.ev.id; sheet.sig = ''; renderSheet(); } },
+        mode === 'visit' ? 'Перечитать поездку' : 'Перечитать звонок')
+      : h('button', { class: 'btn primary', 'data-act': mode, onclick: () => go(loc, mode, opened.length > 0) }, opened.length ? base + ' снова' : base);
     const ordered = opened.slice().reverse().sort((a, b) => (b.ev.id === sheet.focus) - (a.ev.id === sheet.focus));
     const body = h('div', { class: 'sheet' },
       h('button', { class: 'sheet-x', 'aria-label': 'Закрыть', onclick: closeSheet }, '×'),
       h('div', { class: 'kicker' }, loc.cat),
       h('h2', null, loc.name),
       h('p', { class: 'muted' }, `${loc.address}, ${loc.district}`, h('br'), `тел. ${loc.phone}`),
-      h('div', { class: 'row actions' }, actions),
+      h('div', { class: 'row actions' }, action),
       h('button', { class: 'btn link', onclick: () => { closeSheet(); goTab('map'); mapFocus(loc); } }, 'Показать на карте'),
       ordered.map(entry),
       ordered.length ? h('button', { class: 'btn ghost big', onclick: closeSheet }, 'Закрыть') : null);
@@ -825,12 +831,12 @@
       const ch = o.ev.ch || 1;
       if (ch !== shownCh) { shownCh = ch; rows.push(h('li', { class: 'letter' }, ch === FINAL ? 'Финал' : `Глава ${ch}`)); }
       const id = o.ev.id;
-      const long = o.body.text.length > 160 || o.body.img;
+      const long = !o.repeat && (o.body.text.length > 160 || o.body.img);
       const isOpen = ui.expanded.has(id) || !long || !!q;
       const li = h('li', { class: 'note' + (o.body.dead ? ' dead' : '') + (isOpen ? '' : ' clip'), 'data-ev': id },
         h('button', { class: 'note-head', onclick: () => openPlace(o.loc.id, id) },
-          h('b', null, o.loc.name), h('small', null, `${o.mode === 'visit' ? 'Поездка' : 'Звонок'} · ${nameOf(o.ev.by)}${o.body.dead ? ' · тупик' : ''}`)),
-        h('div', { class: 'note-body' }, o.body.img ? picture(o.body.img, o.loc.name) : null, entryText(o)),
+          h('b', null, o.loc.name), h('small', null, `${o.mode === 'visit' ? 'Поездка' : 'Звонок'} · ${nameOf(o.ev.by)}${o.repeat ? ' · ничего нового' : o.body.dead ? ' · тупик' : ''}`)),
+        h('div', { class: 'note-body' }, o.body.img && !o.repeat ? picture(o.body.img, o.loc.name) : null, entryText(o)),
         long && !q ? h('button', { class: 'more' }, isOpen ? 'Свернуть' : 'Читать полностью') : null);
       li.querySelector('.more')?.addEventListener('click', () => {
         if (ui.expanded.has(id)) ui.expanded.delete(id); else ui.expanded.add(id);
@@ -875,48 +881,199 @@
   };
   // deterministic pseudo-random numbers: every phone draws the same city
   const seeded = seed => () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const halfWidth = st => (st.kind === 'major' ? 9 : st.kind === 'rail' ? 8 : 5);
+  const halfWidth = st => (st.kind === 'major' ? 9 : st.kind === 'rail' ? 8 : st.kind === 'lane' ? 2.5 : 5);
 
-  // decorative houses along the streets, returned as one path
-  function houses(map) {
-    const rand = seeded(7), placed = new Map(), out = [];
-    const segs = [];
-    for (const st of map.streets || []) for (let i = 1; i < st.pts.length; i++) segs.push({ a: st.pts[i - 1], b: st.pts[i], st });
-    const blocked = [...(map.water || []), ...(map.parks || [])].map(o => o.poly);
-    const free = (x, y, rad) => {
-      if (x < 8 || y < 8 || x > map.w - 8 || y > map.h - 8) return false;
-      if (blocked.some(p => inPoly(x, y, p) || p.some((q, i) => segDist(x, y, q, p[(i + 1) % p.length]) < rad + 3))) return false;
-      if (segs.some(g => segDist(x, y, g.a, g.b) < halfWidth(g.st) + rad * 0.8 + 2)) return false;
-      const cx = Math.floor(x / 30), cy = Math.floor(y / 30);
-      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-        if ((placed.get(`${cx + i},${cy + j}`) || []).some(o => Math.hypot(o[0] - x, o[1] - y) < o[2] + rad)) return false;
+  // Decorative building footprints, one texture per district (district.style). Obstacles are
+  // rasterised once into a coarse grid, so any shape can be tested cheaply. Returns path data per style.
+  function fabric(map) {
+    const rand = seeded(7), CELL = 3;
+    const gw = Math.ceil(map.w / CELL), gh = Math.ceil(map.h / CELL);
+    const busy = new Uint8Array(gw * gh), zone = new Uint8Array(gw * gh);
+    const scan = (poly, grid, val) => {
+      const ys = poly.map(p => p[1]);
+      for (let j = Math.max(0, Math.floor(Math.min(...ys) / CELL)); j < Math.min(gh, Math.ceil(Math.max(...ys) / CELL)); j++) {
+        const y = (j + 0.5) * CELL, xs = [];
+        for (let i = 0, k = poly.length - 1; i < poly.length; k = i++) {
+          const a = poly[i], b = poly[k];
+          if ((a[1] > y) !== (b[1] > y)) xs.push(a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]));
+        }
+        xs.sort((a, b) => a - b);
+        for (let n = 0; n + 1 < xs.length; n += 2) {
+          const from = Math.max(0, Math.round(xs[n] / CELL)), to = Math.min(gw, Math.round(xs[n + 1] / CELL));
+          if (to > from) grid.fill(val, j * gw + from, j * gw + to);
+        }
       }
-      const k = `${cx},${cy}`;
-      if (!placed.has(k)) placed.set(k, []);
-      placed.get(k).push([x, y, rad]);
+    };
+    const stamp = (a, b, r) => {
+      for (let j = Math.floor((Math.min(a[1], b[1]) - r) / CELL); j <= (Math.max(a[1], b[1]) + r) / CELL; j++) {
+        for (let i = Math.floor((Math.min(a[0], b[0]) - r) / CELL); i <= (Math.max(a[0], b[0]) + r) / CELL; i++) {
+          if (i >= 0 && j >= 0 && i < gw && j < gh && segDist((i + 0.5) * CELL, (j + 0.5) * CELL, a, b) < r) busy[j * gw + i] = 1;
+        }
+      }
+    };
+    const outline = (pts, r, closed) => { for (let i = closed ? 0 : 1; i < pts.length; i++) stamp(pts[(i || pts.length) - 1], pts[i], r); };
+    const structures = map.structures || [];
+    for (const o of [...(map.water || []), ...(map.parks || []), ...(map.squares || []), ...structures.filter(x => x.kind === 'land')]) { scan(o.poly, busy, 1); outline(o.poly, 4, true); }
+    for (const st of map.streets || []) outline(st.pts, halfWidth(st) + 1.5);
+    for (const m of map.landmarks || []) stamp([m.x, m.y], [m.x, m.y], 11);
+
+    const FALLBACK = ['old', 'dense', 'red', 'mill', 'suburb', 'harbor', 'mixed', 'industrial'];
+    const styles = (map.districts || []).map((d, i) => d.style || FALLBACK[i % 8]);
+    (map.districts || []).forEach((d, i) => scan(d.poly, zone, i + 1));
+    const at = (x, y) => (x < 6 || y < 6 || x > map.w - 6 || y > map.h - 6 ? -1 : Math.floor(y / CELL) * gw + Math.floor(x / CELL));
+    const free = (x, y) => { const k = at(x, y); return k >= 0 && !busy[k]; };
+    const styleAt = (x, y) => styles[zone[at(x, y)] - 1] || 'suburb';
+
+    const out = { gardens: [] };
+    const fix = v => v.toFixed(1);
+    const ring = pts => 'M' + pts.map(p => fix(p[0]) + ' ' + fix(p[1])).join('L') + 'Z';
+    const mid = pts => pts.reduce((c, p) => [c[0] + p[0] / pts.length, c[1] + p[1] / pts.length], [0, 0]);
+    // add a footprint if all of it stands on free ground
+    const put = (style, pts, court) => {
+      const c = mid(pts);
+      if (!free(c[0], c[1])) return false;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 6));
+        for (let k = 0; k < n; k++) if (!free(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)) return false;
+      }
+      scan(pts, busy, 1);
+      let d = ring(pts);
+      if (court) d += ring(pts.map(p => [c[0] + (p[0] - c[0]) * court, c[1] + (p[1] - c[1]) * court]).reverse());
+      (out[style] || (out[style] = [])).push(d);
       return true;
     };
+    const rect = (x, y, ang, w, d) => {
+      const ux = Math.cos(ang), uy = Math.sin(ang);
+      return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([p, q]) => [x + (ux * p * w - uy * q * d) / 2, y + (uy * p * w + ux * q * d) / 2]);
+    };
+    const dot = (x, y, r) => {
+      if (free(x, y)) out.gardens.push(`M${fix(x - r)} ${fix(y)}a${fix(r)} ${fix(r)} 0 1 0 ${fix(2 * r)} 0a${fix(r)} ${fix(r)} 0 1 0 ${fix(-2 * r)} 0`);
+    };
+
+    // 1) houses fronting the streets: [width, +spread, depth, +spread, gap, +spread, setback, rows]
+    const FRONT = {
+      old: [7, 8, 8, 6, 0.4, 1, 1, 1], mixed: [10, 10, 9, 6, 2, 5, 2, 1], dense: [18, 16, 12, 6, 1.5, 2, 1.5, 1],
+      harbor: [20, 22, 12, 8, 3, 5, 3, 1], suburb: [8, 5, 7, 4, 8, 12, 6, 2], red: [22, 24, 8, 3, 4, 7, 3, 2],
+      mill: [34, 40, 11, 5, 5, 8, 4, 1], industrial: [26, 36, 16, 14, 12, 16, 8, 1]
+    };
+    const ways = (map.streets || []).filter(s => s.kind !== 'rail' && !/мост$/i.test(s.name || ''));
+    const spine = [];                                   // street pieces with their direction, for the interiors
     for (const row of [0, 1]) {
-      for (const g of segs) {
-        if (g.st.kind === 'rail' || /мост$/i.test(g.st.name || '')) continue;
-        const len = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]);
-        const ux = (g.b[0] - g.a[0]) / (len || 1), uy = (g.b[1] - g.a[1]) / (len || 1);
+      for (const st of ways) {
+        const acc = [0];
+        for (let i = 1; i < st.pts.length; i++) acc.push(acc[i - 1] + Math.hypot(st.pts[i][0] - st.pts[i - 1][0], st.pts[i][1] - st.pts[i - 1][1]));
+        const len = acc[acc.length - 1];
+        const point = d => {
+          let i = 1;
+          while (i < acc.length - 1 && acc[i] < d) i++;
+          const a = st.pts[i - 1], b = st.pts[i], f = (d - acc[i - 1]) / (acc[i] - acc[i - 1] || 1);
+          return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, Math.atan2(b[1] - a[1], b[0] - a[0])];
+        };
+        if (!row) for (let d = 0; d < len; d += 30) spine.push(point(d));
         for (const side of [1, -1]) {
-          for (let d = 8; d < len - 6;) {
-            const wide = 10 + rand() * 14, deep = 8 + rand() * 9;
-            const off = side * (halfWidth(g.st) + 4 + deep / 2 + row * 21);
-            const x = g.a[0] + ux * (d + wide / 2) - uy * off, y = g.a[1] + uy * (d + wide / 2) + ux * off;
-            if (free(x, y, Math.min(wide, deep) * 0.55 + 1)) {
-              const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([p, q]) =>
-                `${(x + ux * p * wide / 2 - uy * q * deep / 2).toFixed(1)} ${(y + uy * p * wide / 2 + ux * q * deep / 2).toFixed(1)}`);
-              out.push(`M${c.join('L')}Z`);
+          for (let d = 4 + row * 9; d < len - 4;) {
+            const [px, py] = point(d), style = styleAt(px, py);
+            const [w0, w1, d0, d1, g0, g1, back, rows] = FRONT[style];
+            const wide = w0 + rand() * w1, deep = d0 + rand() * d1;
+            if (row < rows) {
+              const [x, y, ang] = point(Math.min(len, d + wide / 2));
+              const off = side * (halfWidth(st) + 2 + back + deep / 2 + row * (d0 + d1 + 7));
+              const jit = style === 'suburb' ? rand() * 0.5 - 0.25 : style === 'old' ? rand() * 0.16 - 0.08 : 0;
+              put(style, rect(x - Math.sin(ang) * off, y + Math.cos(ang) * off, ang + jit, wide, deep));
+              if (style === 'suburb') dot(x - Math.sin(ang) * (off + side * 13) + rand() * 10 - 5, y + Math.cos(ang) * (off + side * 13) + rand() * 10 - 5, 2 + rand() * 3);
             }
-            d += wide + 3 + rand() * 5;
+            d += wide + g0 + rand() * g1;
           }
         }
       }
     }
-    return out.join('');
+    const heading = (x, y) => {
+      let best = 0, near = 1e9;
+      for (const p of spine) { const d = (p[0] - x) * (p[0] - x) + (p[1] - y) * (p[1] - y); if (d < near) { near = d; best = p[2]; } }
+      return best;
+    };
+
+    // 2) the insides of the blocks
+    const eachSeed = (style, sx, sy, jitter, fn) => {
+      for (let j = 0; j * sy < map.h; j++) for (let i = 0; i * sx < map.w; i++) {
+        const x = (i + 0.5 + (j % 2) * 0.5 + (rand() - 0.5) * jitter) * sx, y = (j + 0.5 + (rand() - 0.5) * jitter) * sy;
+        if (at(x, y) >= 0 && styleAt(x, y) === style) fn(x, y);
+      }
+    };
+    // irregular polygonal plots (Voronoi cells of jittered points), shrunk to leave passages
+    const cells = (style, step, gap, chance, court) => {
+      const nx = Math.ceil(map.w / step) + 1, ny = Math.ceil(map.h / step) + 1, seeds = [];
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) seeds.push([(i + 0.5 + (rand() - 0.5) * 0.9) * step, (j + 0.5 + (rand() - 0.5) * 0.9) * step]);
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const p = seeds[j * nx + i];
+        if (at(p[0], p[1]) < 0 || styleAt(p[0], p[1]) !== style || !free(p[0], p[1]) || rand() > chance) continue;
+        let poly = rect(p[0], p[1], 0, step * 2, step * 2);
+        for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) {
+          const q = seeds[(j + b) * nx + i + a];
+          if ((!a && !b) || !q || i + a < 0 || i + a >= nx) continue;
+          const nx_ = q[0] - p[0], ny_ = q[1] - p[1], lim = (nx_ * nx_ + ny_ * ny_) / 2;
+          const side = v => (v[0] - p[0]) * nx_ + (v[1] - p[1]) * ny_ - lim;
+          const next = [];
+          poly.forEach((v, k) => {
+            const u = poly[(k + 1) % poly.length], s = side(v), t = side(u);
+            if (s <= 0) next.push(v);
+            if (s * t < 0) next.push([v[0] + (u[0] - v[0]) * s / (s - t), v[1] + (u[1] - v[1]) * s / (s - t)]);
+          });
+          poly = next;
+        }
+        const c = mid(poly);
+        const hole = rand() < court[0] ? court[1] : 0;
+        // pull the corners back from streets until the plot fits
+        for (const t of [0, 0.22, 0.45]) {
+          const shaped = poly.map(v => {
+            const d = Math.hypot(v[0] - c[0], v[1] - c[1]) || 1, k = Math.max(0.3, 1 - gap / d - (free(v[0], v[1]) ? 0 : t));
+            return [c[0] + (v[0] - c[0]) * k, c[1] + (v[1] - c[1]) * k];
+          });
+          if (put(style, shaped, hole)) break;
+        }
+      }
+    };
+    cells('old', 15, 1.1, 0.94, [0.12, 0.4]);
+    cells('mixed', 24, 2.4, 0.75, [0.1, 0.4]);
+    cells('dense', 34, 2.2, 0.95, [0.8, 0.5]);
+    cells('harbor', 44, 3.5, 0.85, [0.35, 0.45]);
+    eachSeed('suburb', 26, 26, 0.9, (x, y) => {
+      if (rand() < 0.22) put('suburb', rect(x, y, heading(x, y) + rand() * 0.6 - 0.3, 6 + rand() * 5, 5 + rand() * 4));
+      else if (rand() < 0.6) dot(x, y, 2 + rand() * 3.5);
+    });
+    // terraces: groups of short parallel rows
+    eachSeed('red', 52, 44, 0.5, (x, y) => {
+      const a = heading(x, y) + (rand() < 0.2 ? Math.PI / 2 : 0), w = 22 + rand() * 20;
+      for (let k = -1; k <= 1; k++) put('red', rect(x - Math.sin(a) * k * 12, y + Math.cos(a) * k * 12, a, w - rand() * 8, 6.5));
+    });
+    // weaving mills: long halls side by side, some with a chimney
+    eachSeed('mill', 88, 66, 0.4, (x, y) => {
+      const a = heading(x, y) + (rand() < 0.3 ? Math.PI / 2 : 0), w = 46 + rand() * 30;
+      for (let k = -1; k <= 1; k++) put('mill', rect(x - Math.sin(a) * k * 17, y + Math.cos(a) * k * 17, a, w, 13));
+      put('mill', rect(x + Math.cos(a) * (w / 2 + 9), y + Math.sin(a) * (w / 2 + 9), a + 0.78, 7, 7));
+    });
+    eachSeed('industrial', 96, 72, 0.7, (x, y) => {
+      const a = heading(x, y) + rand() * 0.24 - 0.12, pick = rand(), ux = Math.cos(a), uy = Math.sin(a);
+      const loc = (u, v) => [x + ux * u - uy * v, y + uy * u + ux * v];
+      if (pick < 0.25) {                                  // storage tanks
+        for (let i = 0; i < 6; i++) {
+          const [cx, cy] = loc((i % 3 - 1) * 24, Math.floor(i / 3) * 24 - 12), r = 7 + rand() * 4;
+          put('industrial', Array.from({ length: 10 }, (_, k) => [cx + r * Math.cos(k * 0.628), cy + r * Math.sin(k * 0.628)]));
+        }
+      } else if (pick < 0.55) {                           // one big L-shaped works
+        const w = 30 + rand() * 14, d = 18 + rand() * 10;
+        put('industrial', [loc(-w, -d), loc(w, -d), loc(w, d), loc(w * 0.2, d), loc(w * 0.2, 2), loc(-w, 2)]) || put('industrial', rect(x, y, a, w, d));
+      } else {                                            // sheds or container stacks
+        const n = 3 + Math.floor(rand() * 4), w = 24 + rand() * 40;
+        for (let k = 0; k < n; k++) put('industrial', rect(...loc(rand() * 14 - 7, (k - n / 2) * 12), a, w, 8));
+      }
+    });
+    // small infill so that no district is left with bare patches
+    for (const [style, step] of [['dense', 17], ['harbor', 21], ['mixed', 17], ['mill', 24], ['industrial', 30], ['red', 19]]) {
+      eachSeed(style, step, step, 0.8, (x, y) => { put(style, rect(x, y, heading(x, y) + rand() * 0.2 - 0.1, step * (0.35 + rand() * 0.4), step * (0.3 + rand() * 0.3))); });
+    }
+    return out;
   }
   function trees(parks) {
     const rand = seeded(11);
@@ -959,7 +1116,7 @@
       const next = pts[i + 1];
       let turn = next ? Math.abs(angle(pts[start], pts[i]) - angle(pts[i], next)) : 9;
       if (turn > Math.PI) turn = Math.abs(2 * Math.PI - turn);
-      if (turn > 0.14) { out.push([pts[start], pts[i]]); start = i; }
+      if (turn > 0.25) { out.push([pts[start], pts[i]]); start = i; }
     }
     return out;
   }
@@ -973,7 +1130,7 @@
     (map.districts || []).forEach((d, i) => s_('path', { d: pathOf(d.poly, true), class: 'district d' + (i % 8) }, world));
     for (const p of map.parks || []) s_('path', { d: pathOf(p.poly, true), class: 'park' }, world);
     s_('path', { d: trees(map.parks || []), class: 'trees' }, world);
-    s_('path', { d: houses(map), class: 'houses' }, world);
+    for (const [style, ds] of Object.entries(fabric(map))) if (ds.length) s_('path', { d: ds.join(''), class: style === 'gardens' ? 'trees' : 'houses h-' + style }, world);
     // outlines first, fills on top: touching bodies of water read as one
     for (const cls of ['shore', 'water']) for (const w of map.water || []) s_('path', { d: pathOf(w.poly, true), class: cls }, world);
     const structures = map.structures || [];
@@ -983,10 +1140,13 @@
     const roads = streets.filter(x => x.kind !== 'rail');
     // all casings first, then all fills, so that crossings merge cleanly
     for (const st of roads) s_('path', { d: pathOf(st.pts), class: 'casing ' + (st.kind || 'minor') }, world);
-    for (const kind of ['minor', 'major']) {
+    for (const q of map.squares || []) s_('path', { d: pathOf(q.poly, true), class: 'plaza' }, world);
+    for (const kind of ['lane', 'minor', 'major']) {
       for (const st of roads.filter(x => (x.kind || 'minor') === kind)) s_('path', { d: pathOf(st.pts), class: 'street ' + kind }, world);
     }
-    for (const st of streets.filter(x => x.kind === 'rail')) {
+    for (const st of roads.filter(x => x.avenue)) s_('path', { d: pathOf(st.pts), class: 'avenue' }, world);
+    for (const st of streets.filter(x => x.kind === 'rail' && x.siding)) s_('path', { d: pathOf(st.pts), class: 'siding' }, world);
+    for (const st of streets.filter(x => x.kind === 'rail' && !x.siding)) {
       for (const cls of ['rail-bed', 'rail-ties', 'rail-bed thin']) s_('path', { d: pathOf(st.pts), class: cls }, world);
     }
     for (const st of streets.filter(isBridge)) {
@@ -1089,7 +1249,7 @@
     if (!M) return;
     for (const p of M.pins) {
       const st = placeStatus(p.l);
-      p.state = !st.opened.length ? '' : st.dead ? 'dead' : 'seen';
+      p.state = st.state;
       p.g.setAttribute('class', `pin ${p.state}${M.sel === p.l.id ? ' sel' : ''}`);
     }
     draw();

@@ -113,13 +113,14 @@ ul.dir, ul.log { list-style: none; margin: 0 auto; padding: 0 12px 90px; max-wid
 li.letter { position: sticky; top: 0; z-index: 1; background: var(--bg); color: var(--accent); font: 700 .85rem var(--mono); padding: 8px 2px 4px; }
 li.empty { padding: 30px 10px; text-align: center; color: var(--dim); }
 .place { display: block; width: 100%; text-align: left; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 7px; line-height: 1.35; }
-.place.dead { opacity: .62; }
+.place.old { opacity: .72; }
 .pname { display: block; font: 700 1.04rem var(--serif); overflow-wrap: anywhere; }
 .paddr { display: block; font-size: .88rem; color: var(--dim); }
 .pmeta { display: flex; justify-content: space-between; gap: 8px; font-size: .76rem; color: var(--dim); }
 .pmeta span:last-child { font-family: var(--mono); white-space: nowrap; }
 .marks { display: flex; gap: 6px; margin-top: 5px; }
 .marks em { font: 700 .66rem var(--mono); text-transform: uppercase; font-style: normal; border: 1px solid var(--green); color: #b9d3a9; border-radius: 4px; padding: 1px 6px; }
+.place.old .marks em { border-color: #6f665c; color: var(--muted); }
 
 .note { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 0 12px 4px; margin-bottom: 9px; }
 .note.dead { border-style: dashed; }
@@ -169,13 +170,20 @@ li.empty { padding: 30px 10px; text-align: center; color: var(--dim); }
 .mapstage { position: absolute; inset: 0; overflow: hidden; background: #0f0d0b; }
 svg.map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
 svg.map .land { fill: #26201a; }
-svg.map .district { stroke: #6a5844; stroke-width: 2.5; stroke-dasharray: 12 9; fill-opacity: .08; stroke-linejoin: round; }
+svg.map .district { stroke: #6a5844; stroke-width: 2; stroke-opacity: .55; stroke-dasharray: 12 9; fill-opacity: .08; stroke-linejoin: round; }
 svg.map .d0 { fill: #7fae6a; } svg.map .d1 { fill: #d9a441; } svg.map .d2 { fill: #e0685c; }
 svg.map .d3 { fill: #8b83c9; } svg.map .d4 { fill: #5fa8b5; } svg.map .d5 { fill: #c77fae; }
 svg.map .d6 { fill: #c9b458; } svg.map .d7 { fill: #6f8fd0; }
 svg.map .park { fill: #27381f; stroke: #46592f; stroke-width: 2; stroke-linejoin: round; }
 svg.map .trees { fill: #3a5229; }
-svg.map .houses { fill: #3b3128; stroke: #4b3f33; stroke-width: 1; }
+svg.map .houses { fill: #4b4034; shape-rendering: optimizeSpeed; }
+svg.map .h-old { fill: #6b4638; } svg.map .h-mixed { fill: #584b37; } svg.map .h-dense { fill: #625041; }
+svg.map .h-harbor { fill: #4c4854; } svg.map .h-suburb { fill: #625c41; } svg.map .h-red { fill: #673d3a; }
+svg.map .h-mill { fill: #5c4a50; } svg.map .h-industrial { fill: #434d52; }
+svg.map .plaza { fill: #55493a; stroke: #6b5b45; stroke-width: 2; stroke-linejoin: round; }
+svg.map .casing.lane { stroke-width: 6; } svg.map .street.lane { stroke: #4a3f33; stroke-width: 3.5; }
+svg.map .avenue { fill: none; stroke: #4c6b35; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 0.1 17; }
+svg.map .siding { fill: none; stroke: #77716a; stroke-width: 4; stroke-dasharray: 10 3; }
 svg.map .shore { fill: none; stroke: #4f7d8c; stroke-width: 5; stroke-linejoin: round; }
 svg.map .water { fill: #1e3d4f; }
 svg.map .casing, svg.map .street { fill: none; stroke-linecap: round; stroke-linejoin: round; }
@@ -211,7 +219,7 @@ svg.map .lbl-pin { font-size: 11.5px; fill: #fff4e2; }
 svg.map .landmark path { fill: #d9a441; stroke: #191410; stroke-width: 1.5; }
 svg.map .pin circle { fill: #d9534a; stroke: #fbeedb; stroke-width: 1.4; }
 svg.map .pin.seen circle { fill: #7fae6a; }
-svg.map .pin.dead circle { fill: #6f665c; stroke: #a89984; }
+svg.map .pin.old circle { fill: #6f665c; stroke: #a89984; }
 svg.map .pin.sel circle { stroke: #ffcf5a; stroke-width: 4; }
 .mapsearch { position: absolute; left: 10px; right: 10px; top: 10px; max-width: 480px; }
 .mapsearch input { background: #1f1915f2; box-shadow: 0 4px 16px #0008; }
@@ -222,5 +230,6 @@ svg.map .pin.sel circle { stroke: #ffcf5a; stroke-width: 4; }
 .zoom { position: absolute; right: 10px; bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
 .zoom button { width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--line); background: #1f1915ee; font-size: 1.35rem; line-height: 1; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+.nothing { font-style: italic; }
 details.again { margin: 0 0 10px; opacity: .72; }
 details.again > summary { cursor: pointer; font: .78rem var(--mono); padding: 6px 0; }
