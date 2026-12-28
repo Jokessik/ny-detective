@@ -83,6 +83,11 @@ nav button.on { color: var(--accent); }
 nav svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 .badge { position: absolute; top: 4px; left: calc(50% + 6px); background: var(--red); color: #fff; font: 700 .65rem/1 var(--sans); padding: 3px 5px; border-radius: 10px; }
 
+#sheetbar:not(:empty) { padding: 7px 12px; background: var(--bg2); border-top: 1px solid var(--line); }
+#sheetbar > .btn { display: flex; width: 100%; max-width: 616px; margin: 0 auto; }
+.remind { display: flex; align-items: flex-start; gap: 6px; max-width: 616px; margin: 0 auto 7px; padding: 8px 4px 8px 12px; border: 1px solid var(--accent); border-radius: 8px; font-size: .9rem; }
+.remind p { flex: 1; margin: 0; }
+.howto { border-left: 3px solid var(--accent); padding-left: 10px; color: var(--accent); }
 .intro { font-family: var(--serif); font-size: 1.07rem; }
 details.doc { background: var(--paper); color: var(--ink); border-radius: 4px; margin: 0 0 10px; box-shadow: 0 2px 8px #0006; border-left: 4px solid #b9a679; }
 details.doc > summary { list-style: none; cursor: pointer; padding: 12px 14px; font: 700 1rem var(--serif); display: flex; justify-content: space-between; gap: 10px; }
@@ -147,6 +152,16 @@ li.empty { padding: 30px 10px; text-align: center; color: var(--dim); }
 .paddr { display: block; font-size: .88rem; color: var(--dim); }
 .pmeta { display: flex; justify-content: space-between; gap: 8px; font-size: .76rem; color: var(--dim); }
 .pmeta span:last-child { font-family: var(--mono); white-space: nowrap; }
+/* illustrations */
+.art { display: block; object-fit: cover; border-radius: 4px; background: #0003; }
+.art.cover { width: 100%; aspect-ratio: 16 / 9; height: auto; margin: 4px 0 12px; }
+.art.placeart { width: 100%; aspect-ratio: 5 / 2; height: auto; margin-bottom: 10px; }
+.art.news { width: 100%; aspect-ratio: 3 / 2; height: auto; margin: 0 0 4px; filter: grayscale(1) contrast(1.05); }
+.art.face { float: right; width: 34%; max-width: 132px; aspect-ratio: 1; height: auto; margin: 0 0 8px 12px; }
+.result, .brief { display: flow-root; }
+.place.has-art { position: relative; padding-right: 78px; min-height: 76px; }
+.art.thumb { position: absolute; right: 8px; top: 8px; width: 60px; height: 60px; }
+.sheet .sheet-x { z-index: 2; }
 .marks { display: flex; gap: 6px; margin-top: 5px; }
 .marks em { font: 700 .66rem var(--mono); text-transform: uppercase; font-style: normal; border: 1px solid var(--green); color: #b9d3a9; border-radius: 4px; padding: 1px 6px; }
 .place.old .marks em { border-color: #6f665c; color: var(--muted); }

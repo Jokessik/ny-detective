@@ -313,6 +313,8 @@
     return h('button', { class: 'photo', type: 'button', onclick: () => viewImage(src) },
       h('img', { src, alt: alt || 'Фото', loading: 'lazy' }), h('span', null, 'Увеличить'));
   }
+  // illustration (not a clue): absent or unloadable means no picture at all
+  const art = (src, cls) => (src ? h('img', { class: 'art ' + cls, src, alt: '', loading: 'lazy', decoding: 'async', onerror: e => e.target.remove() }) : null);
   function viewImage(src) {
     const img = h('img', { src, alt: '' });
     const box = h('div', { class: 'viewer-scroll' }, img);
@@ -408,7 +410,7 @@
     }
     if (want === 'lobby') renderLobbyPlayers();
     if (want === 'game') {
-      renderCase(); renderList(); renderLog(); mapUpdate(); updateHeader(); renderSheet();
+      renderCase(); renderList(); renderLog(); mapUpdate(); updateHeader(); renderSheet(); updateSheetBar();
     }
   }
 
@@ -583,7 +585,7 @@
   }
 
   /* ----- briefing: read aloud before the game starts ----- */
-  const briefText = () => paras(BRIEF.text);
+  const briefText = () => [art(BRIEF.art, 'cover'), art(BRIEF.face, 'face'), paras(BRIEF.text)];
   function renderBriefing() {
     app.replaceChildren(h('div', { class: 'lobby briefing' },
       h('div', { class: 'lobby-top' }, connBadge(), h('button', { class: 'btn link', onclick: leaveRoom }, 'Выйти')),
@@ -613,17 +615,39 @@
         h('section', { class: 'tab', 'data-tab': 'dir' }, buildDirectory()),
         h('section', { class: 'tab', 'data-tab': 'map' }),
         h('section', { class: 'tab', 'data-tab': 'log' }, buildLog())),
+      h('div', { id: 'sheetbar' }),
       h('nav', null,
         navBtn('case', 'Дело', '<path d="M3 6h6l2 2h10v12H3z"/>'),
         navBtn('dir', 'Справочник', '<path d="M5 3h13v18H5zM5 7H3m2 5H3m2 5H3M9 8h6M9 12h6"/>'),
         navBtn('map', 'Карта', '<path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/>'),
         navBtn('log', 'Блокнот', '<path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"/>')));
-    renderCase(); renderList(); renderLog(); updateHeader(); updateConn();
+    renderCase(); renderList(); renderLog(); updateHeader(); updateConn(); updateSheetBar();
     goTab(store.get('tab', 'case'));
   }
   function updateHeader() {
     const el = document.getElementById('chapline');
     if (el) el.textContent = S.over ? (S.reveal ? 'Результаты' : 'Разбор дела') : S.chapter === FINAL ? 'Финал' : `Глава ${S.chapter} из ${NCH}`;
+  }
+
+  /* ----- answer sheet bar: on every tab while a chapter is open ----- */
+  // the reminder counts trips and calls only, never what they brought
+  const REMIND_AT = [20, 12];
+  function openSheetForm() {
+    closeSheet(); goTab('case');
+    app.querySelector('#blank')?.scrollIntoView({ block: 'start' });
+  }
+  function updateSheetBar() {
+    const el = document.getElementById('sheetbar');
+    if (!el) return;
+    const ch = S.chapter;
+    if (ch === FINAL || S.solved[ch]) { el.replaceChildren(); return; }
+    const trips = S.opens.filter(o => o.ev.ch === ch).length;
+    const level = REMIND_AT.find(n => trips >= n) || 0, seenKey = `remind:${room}:${ch}`;
+    const remind = level > store.get(seenKey, 0);
+    el.replaceChildren(...[remind ? h('div', { class: 'remind', role: 'status' },
+      h('p', null, `Поездок и звонков в этой главе: уже ${level}+. Напоминаем: глава заканчивается не сама, а когда вы отправите бланк. Обсудите всей командой, хватает ли вам ответов.`),
+      h('button', { class: 'notice-x', 'aria-label': 'Закрыть напоминание', onclick: () => { store.set(seenKey, level); updateSheetBar(); } }, '×')) : null,
+    h('button', { class: 'btn primary', 'data-blank': true, onclick: openSheetForm }, 'Заполнить бланк главы')].filter(Boolean));
   }
 
   /* ----- case tab ----- */
@@ -645,7 +669,7 @@
     const p = open_(ch.paper);
     return details(`paper-${n}`, `Газета «${p.name}», ${p.date}`, h('div', { class: 'gazette' },
       h('div', { class: 'masthead' }, h('b', null, p.name), h('span', null, p.date)),
-      h('div', { class: 'columns' }, p.items.map(it => h('div', { class: 'item' + (it.k ? ' ' + it.k : '') }, it.h ? h('h5', null, it.h) : null, paras(it.t))))));
+      h('div', { class: 'columns' }, p.items.map(it => h('div', { class: 'item' + (it.k ? ' ' + it.k : '') }, it.h ? h('h5', null, it.h) : null, art(it.art, 'news'), paras(it.t))))));
   }
   const materials = n => [newspaper(n), docCards(n)];
 
@@ -824,7 +848,7 @@
     for (let n = upTo; n >= 1; n--) {
       const ch = C.chapters[n - 1];
       list.push(details('past-' + n, `Глава ${n}. ${open_(ch.title)}`, [
-        paras(open_(ch.intro)), materials(n), ownAnswers(String(n)), h('div', { class: 'ending' }, h('small', null, 'Итог главы'), paras(open_(ch.ending)))
+        art(ch.art, 'cover'), paras(open_(ch.intro)), materials(n), ownAnswers(String(n)), h('div', { class: 'ending' }, h('small', null, 'Итог главы'), paras(open_(ch.ending)))
       ]));
     }
     return list.length ? [h('h3', null, 'Прошлые главы'), list] : null;
@@ -845,7 +869,7 @@
     const brief = BRIEF ? details('brief', 'Брифинг: о чём дело', briefText()) : null;
     if (S.chapter < FINAL) {
       const ch = C.chapters[S.chapter - 1];
-      out.push(h('div', { class: 'kicker' }, `Глава ${S.chapter} из ${NCH}`), h('h2', null, open_(ch.title)));
+      out.push(h('div', { class: 'kicker' }, `Глава ${S.chapter} из ${NCH}`), h('h2', null, open_(ch.title)), art(ch.art, 'cover'));
       if (S.solved[key]) {
         out.push(h('div', { class: 'ending paper' }, h('div', { class: 'stamp small' }, 'Глава закрыта'), paras(open_(ch.ending))),
           h('button', { class: 'btn primary big', 'data-next': true, onclick: () => emit({ id: 'n-' + key, type: 'next', ch: +key }) },
@@ -853,19 +877,20 @@
           ownAnswers(key), details('intro-' + key, 'Начало главы и материалы', [paras(open_(ch.intro)), materials(S.chapter)]));
       } else {
         if (S.chapter === 1) out.push(brief);
+        out.push(h('p', { class: 'howto' }, 'Чтобы закончить главу, заполните её бланк с вопросами и отправьте. Объезжать всё не обязательно.'));
         out.push(h('div', { class: 'intro' }, paras(open_(ch.intro))));
         out.push(h('h3', null, 'Материалы дела'), materials(S.chapter));
-        out.push(h('h3', null, 'Вопросы главы'), questionBlock(key, 'Отправить ответы'), helpBlock(key));
+        out.push(h('h3', { id: 'blank' }, 'Бланк главы'), questionBlock(key, 'Отправить ответы'), helpBlock(key));
       }
       if (S.chapter > 1) out.push(brief);
       out.push(pastChapters(S.chapter - 1));
     } else if (!S.over) {
-      out.push(h('div', { class: 'kicker' }, 'Финал'), h('h2', null, 'Кто виновен?'),
+      out.push(h('div', { class: 'kicker' }, 'Финал'), h('h2', null, 'Кто виновен?'), art(C.finalArt, 'cover'),
         h('div', { class: 'intro' }, paras(open_(C.final.intro))),
         questionBlock('f', 'Выдвинуть обвинение'), brief, pastChapters(NCH));
     } else if (!S.reveal) {
       // first the whole story, and only then the score
-      out.push(h('div', { class: 'kicker' }, 'Дело закрыто'), h('h2', null, 'Как всё было на самом деле'),
+      out.push(h('div', { class: 'kicker' }, 'Дело закрыто'), h('h2', null, 'Как всё было на самом деле'), art(C.epilogueArt, 'cover'),
         debrief(), h('div', { class: 'ending paper', id: 'epilogue' }, h('div', { class: 'stamp small' }, 'В архив'), paras(open_(C.final.epilogue))),
         h('button', { class: 'btn primary big', 'data-reveal': true, onclick: () => emit({ id: 'reveal', type: 'reveal' }) }, 'Дальше: результаты команды'));
     } else {
@@ -923,7 +948,8 @@
       const first = l.name.replace(/^[«"'(]+/, '').charAt(0).toUpperCase();
       if (first !== letter) { letter = first; rows.push(h('li', { class: 'letter' }, letter)); }
       const st = placeStatus(l);
-      rows.push(h('li', null, h('button', { class: 'place ' + st.state, 'data-loc': l.id, onclick: () => openPlace(l.id) },
+      rows.push(h('li', null, h('button', { class: 'place ' + st.state + (l.art ? ' has-art' : ''), 'data-loc': l.id, onclick: () => openPlace(l.id) },
+        art(l.art, 'thumb'),
         h('span', { class: 'pname' }, l.name),
         h('span', { class: 'paddr' }, `${l.address} · ${l.district}`),
         h('span', { class: 'pmeta' }, h('span', null, l.cat), h('span', null, l.phone)),
@@ -961,6 +987,7 @@
     return h('article', { class: 'result' + (o.body.dead ? ' dead' : ''), 'data-ev': o.ev.id },
       h('small', null, `${o.mode === 'visit' ? 'Поездка' : 'Звонок'} · ${nameOf(o.ev.by)}${o.ev.ch ? ` · ${o.ev.ch === FINAL ? 'финал' : 'глава ' + o.ev.ch}` : ''}`),
       o.body.img && !o.repeat ? picture(o.body.img, o.loc.name) : null,
+      o.repeat ? null : art(o.body.face, 'face'),
       entryText(o),
       o.drinker ? h('p', { class: 'drinker' }, `Тупик. Глоток: ${nameOf(o.drinker)}`) : null);
   }
@@ -992,6 +1019,7 @@
     const ordered = opened.slice().reverse().sort((a, b) => (b.ev.id === sheet.focus) - (a.ev.id === sheet.focus));
     const body = h('div', { class: 'sheet' },
       h('button', { class: 'sheet-x', 'aria-label': 'Закрыть', onclick: closeSheet }, '×'),
+      art(loc.art, 'placeart'),
       h('div', { class: 'kicker' }, loc.cat),
       h('h2', null, loc.name),
       h('p', { class: 'muted' }, `${loc.address}, ${loc.district}`, h('br'), `тел. ${loc.phone}`),
