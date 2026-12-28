@@ -40,8 +40,6 @@ header button{background:none;border:0;color:inherit;font:inherit;cursor:pointer
 .card.lookup .x{font-family:"JetBrains Mono","DejaVu Sans Mono",monospace;letter-spacing:-.5px}
 .card.lookup .kind,.card.lookup .body{border-bottom:2px dashed #8d8575}
 .card.doc{background:#f3eaa9}
-.card.paper .x{font-family:"DejaVu Serif",Georgia,serif}
-.card.paper .kind{border-bottom:3px double #555;margin-bottom:4px}
 .card.tight{padding-left:8px;padding-right:8px}
 .card.tight .lab{font-size:19px;padding-top:2px}
 .card.bare .lab{margin:auto 0;-webkit-line-clamp:3;font-size:21px;padding:0}

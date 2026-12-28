@@ -39,18 +39,6 @@
   const ENT = new Map((META.board || []).map(e => [e.id, e]));
   document.title = META.title + ' · доска';
 
-  // same as excerpt() in build.py; only needed for the stock texts of places with nothing to say
-  function excerpt(text, limit = 90) {
-    const flat = String(text).replace(/\s+/g, ' ').trim();
-    let out = '';
-    for (const s of flat.split(/(?<=[.!?»])\s+(?=[«A-ZА-ЯЁ0-9—])/)) {
-      if (out.length + s.length + 1 > limit) break;
-      out = (out + ' ' + s).trim();
-    }
-    if (out.length >= 30 || out === flat) return out;
-    return flat.slice(0, limit).replace(/\s+\S*$/, '') + '…';
-  }
-
   /* ---------- storage ---------- */
   const store = {
     get(k, d) { try { const v = localStorage.getItem('sd:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -154,17 +142,17 @@
     if (v) return open_(v.b);
     const list = META.filler[mode];                       // a stock text, exactly as the phones show it
     const text = list[fnv1a(loc.id + mode) % list.length];
-    return { text, card: { t: loc.name, x: excerpt(text), e: loc.ents || [] } };
+    return { text, card: loc.fill[mode] };
   };
 
   function fold() {
     const finds = [], opens = [], solved = new Set(), next = new Set(), keys = new Set(), shown = new Set();
     let chapter = 1, started = false, briefed = false, players = 0, batch = 0;
-    function add(key, group, kind, body, card) {
+    function add(key, group, kind, body) {
       if (keys.has(key)) return;
       keys.add(key);
-      card = card || body.card || { t: '', x: excerpt(body.text), e: [] };
-      finds.push({ key, group, kind, batch, t: card.t, x: card.x, e: card.e.filter(id => ENT.has(id)), img: body.img || null });
+      const card = body.card;
+      finds.push({ key, group, kind, batch, t: card.t, x: card.x, e: card.e.filter(id => ENT.has(id)), img: (kind !== 'doc' && body.img) || null });
     }
     function materials(n) {                               // what the phones show once chapter n begins
       if (!started || (BRIEF && !briefed) || n > NCH) return;
@@ -172,8 +160,7 @@
       if (shown.has(n)) return;
       shown.add(n);
       const ch = C.chapters[n - 1];
-      open_(ch.docs).forEach((d, i) => add(`doc-${n}-${i}`, n, 'doc', d));
-      if (ch.paper) { const p = open_(ch.paper); add(`paper-${n}`, n, 'paper', {}, p.card); }
+      open_(ch.docs).forEach((d, i) => add(`doc-${n}-${i}`, n, 'doc', d));       // the newspaper is never on the board
     }
     for (const e of Array.from(events.values()).sort(cmp)) {
       batch++;
@@ -269,30 +256,35 @@
     number: '<path d="M11 8h4l-1 7h6l1-7h4l-1 7h4v4h-5l-1 5h4v4h-5l-1 7h-4l1-7h-6l-1 7H5l1-7H3v-4h4l1-5H5v-4h4zm2 11-1 5h6l1-5z"/>',
     place: '<path d="M5 34V18l12-9 12 9v16H20V24h-6v10z"/>'
   };
-  const KIND = { visit: 'Поездка', call: 'Звонок', lookup: 'Справка', doc: 'Материалы дела', paper: 'Газета' };
+  const KIND = { visit: 'Поездка', call: 'Звонок', lookup: 'Справка', doc: 'Материалы дела' };
   const COLS = 7, LEFT = 36, WIDTH = 1848, GAP = 16, ROWGAP = 16, TOP = 100, BOTTOM = 1064;
   const CHIP_COLS = 10, CHIP_GAP = 14, CHIP_W = (WIDTH - CHIP_GAP * (CHIP_COLS - 1)) / CHIP_COLS;
   const CENTRE_OUT = [4, 5, 3, 6, 2, 7, 1, 8, 0, 9];     // a chip keeps its slot; the first ones sit in the middle
+  const CHIP_ROWS = 3;                                   // when there are more, the most recently named stay
 
   // People/numbers/places on the board: named by at least two found clues, one of them in the current chapter.
   // The order is the moment each one got there, so earlier chips never move when later ones appear.
   function chipsFor(finds, group) {
-    const total = new Map(), inGroup = new Set(), order = [], done = new Set();
+    const total = new Map(), latest = new Map(), inGroup = new Set(), order = [], done = new Set();
     for (const f of finds) {
       for (const id of f.e) {
+        latest.set(id, Math.max(latest.get(id) || 0, f.batch));
         total.set(id, (total.get(id) || 0) + 1);
         if (f.group === group) inGroup.add(id);
         if (!done.has(id) && inGroup.has(id) && total.get(id) >= 2) { done.add(id); order.push(id); }
       }
     }
-    return order;
+    const max = CHIP_COLS * CHIP_ROWS;
+    if (order.length <= max) return order;
+    const keep = new Set(order.slice().sort((a, b) => latest.get(b) - latest.get(a)).slice(0, max));
+    return order.filter(id => keep.has(id));
   }
 
   function cardEl(f) {
     return h('div', { class: 'card ' + f.kind, 'data-key': f.key },
       h('div', { class: 'kind' }, KIND[f.kind]),
       f.img ? h('div', { class: 'pic' }, h('img', { src: f.img, alt: '' })) : null,
-      h('div', { class: 'body' }, h('div', { class: 'x' }, f.x)),
+      f.x ? h('div', { class: 'body' }, h('div', { class: 'x' }, f.x)) : null,
       h('div', { class: 'lab' }, f.t));
   }
   // shrink the excerpt until it fits, then cut it at a whole line; very low cards keep only the title
@@ -301,6 +293,7 @@
     el.classList.toggle('tight', hgt < 190);
     if (hgt < 190 || pic) kind.remove();
     const bare = () => { el.classList.add('bare'); el.querySelector('.lab').style.webkitLineClamp = Math.max(1, Math.min(3, Math.floor((hgt - 18) / 24.2))); };
+    if (!body) { bare(); return; }                         // a document: its title and nothing else
     if (hgt < 96) { body.remove(); pic?.remove(); bare(); return; }
     if (pic && hgt < 250) { body.remove(); return; }       // a photo and its caption
     const room = () => pic ? Math.round(hgt * 0.3) : body.clientHeight;
@@ -382,7 +375,7 @@
       const el = h('div', { class: `chip ${e.kind}${chipH > 52 ? ' big' : ''}${fresh('chip-' + group + id)}`, 'data-ent': id });
       const icon = s_('svg', { viewBox: '0 0 34 40' });
       icon.innerHTML = SILHOUETTE[e.kind] || SILHOUETTE.place;
-      const long = e.name.split(' ').some(w => w.length > 11);
+      const long = e.name.split(' ').some(w => w.length > 9);
       el.append(icon, h('div', null, h('b', { class: long ? 'long' : null }, e.name), e.sub ? h('i', null, e.sub) : null));
       if (e.stamp) el.append(h('span', { class: 'stamp' }, e.stamp));
       const x = LEFT + CENTRE_OUT[i % CHIP_COLS] * (CHIP_W + CHIP_GAP), cy = bandY + Math.floor(i / CHIP_COLS) * (chipH + 10);
@@ -434,7 +427,7 @@
         thread(from, to, p.newest ? pins : under, p.newest);
         pin(...from); pin(...to);
       });
-      if (!ids.length) {
+      if (!p.f.e.some(id => finds.some(f => f !== p.f && f.e.includes(id)))) {
         pin(p.x + cw / 2, p.y + 3, true);
         if (simple && !p.low) stage.append(box(h('div', { class: 'lonely-note' }, h('span', null, 'пока ни с чем не связано')), p.x, p.y + ch + 10, cw));
       }
