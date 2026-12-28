@@ -1,7 +1,7 @@
 'use strict';
 /* The detective board for a TV: a read-only view of one room.
    It only subscribes: nothing is ever published, so it is not a player, takes no turn for sips and never shows in the lobby.
-   It shows only what the team has already opened and the notes the players wrote themselves; no answers, hints, endings, dead-end flags or scores.
+   It shows only what the team has already found (trips that gave nothing are left out) and the notes the players wrote themselves; no answers, hints, endings, dead-end flags or scores.
    The obfuscation, event validation, merge order and the relevant part of fold() mirror app.js: keep them in step. */
 (function () {
   const C = window.CASE;
@@ -143,7 +143,7 @@
     if (v) return open_(v.b);
     const list = META.filler[mode];                       // a stock text, exactly as the phones show it
     const text = list[fnv1a(loc.id + mode) % list.length];
-    return { text, card: loc.fill[mode] };
+    return { text, card: loc.fill[mode], dead: true };
   };
 
   function fold() {
@@ -161,7 +161,8 @@
       if (shown.has(n)) return;
       shown.add(n);
       const ch = C.chapters[n - 1];
-      open_(ch.docs).forEach((d, i) => add(`doc-${n}-${i}`, n, 'doc', d));       // the newspaper is never on the board
+      // the newspaper is never on the board: what the players spot there, they write down themselves
+      open_(ch.docs).forEach((d, i) => { if (!d.noBoard && !/газет/i.test(d.card.t)) add(`doc-${n}-${i}`, n, 'doc', d); });
     }
     for (const e of Array.from(events.values()).sort(cmp)) {
       batch++;
@@ -174,7 +175,8 @@
         // opened again with nothing new: no new card
         if (opens.some(p => p.loc === loc && p.mode === e.mode && p.ver >= e.ver)) continue;
         opens.push({ loc, mode: e.mode, ver: e.ver });
-        add(`o-${loc.id}-${e.mode}-${e.ver}`, +e.ch || 1, e.mode, versionText(loc, e.mode, e.ver));
+        const body = versionText(loc, e.mode, e.ver);
+        if (!body.dead) add(`o-${loc.id}-${e.mode}-${e.ver}`, +e.ch || 1, e.mode, body);   // a trip that found nothing is not a clue
       } else if (e.type === 'query') {
         const loc = LOC.get(e.loc);
         if (!loc || !loc.lookup || typeof e.q !== 'string') continue;
@@ -267,16 +269,15 @@
   const SIDE = 340, SIDE_GAP = 24;                       // the column for the players' own notes, on the right
   const CHIP_ROWS = 3;                                   // when there are more, the most recently named stay
 
-  // People/numbers/places on the board: named by at least two found clues, one of them in the current chapter.
+  // People/numbers/places on the board: named by at least two found clues.
   // The order is the moment each one got there, so earlier chips never move when later ones appear.
-  function chipsFor(finds, group, cols) {
-    const total = new Map(), latest = new Map(), inGroup = new Set(), order = [], done = new Set();
+  function chipsFor(finds, cols) {
+    const total = new Map(), latest = new Map(), order = [];
     for (const f of finds) {
       for (const id of f.e) {
         latest.set(id, Math.max(latest.get(id) || 0, f.batch));
         total.set(id, (total.get(id) || 0) + 1);
-        if (f.group === group) inGroup.add(id);
-        if (!done.has(id) && inGroup.has(id) && total.get(id) >= 2) { done.add(id); order.push(id); }
+        if (total.get(id) === 2) order.push(id);
       }
     }
     const max = cols * CHIP_ROWS;
@@ -331,7 +332,6 @@
   function renderBoard(s) {
     const finds = s.finds;
     const up = links.filter(l => l.up).length;
-    const group = Math.max(...finds.map(f => f.group));
     const sig = 'board|' + [s.chapter, s.over, up > 0, finds.map(f => f.key).join(), s.notes.map(n => `${n.id}:${n.lc}`).join()].join('|');
     if (screen === sig) return;
     screen = sig;
@@ -354,53 +354,33 @@
     const centreOut = side ? [3, 4, 2, 5, 1, 6, 0, 7] : CENTRE_OUT;
     const chipW = (width - CHIP_GAP * (chipCols - 1)) / chipCols;
 
-    /* earlier chapters: one strip each, every clue, one size for all */
-    let y = TOP;
-    const earlier = [...new Set(finds.map(f => f.group))].filter(g => g < group).sort();
-    if (earlier.length) {
-      const most = Math.max(...earlier.map(g => finds.filter(f => f.group === g).length));
-      const space = width - 200;
-      let rows = 1, mw = Math.floor(space / most) - 6;
-      if (mw < 52) { rows = Math.max(2, Math.ceil(most / Math.floor(space / 58))); mw = Math.floor(space / Math.ceil(most / rows)) - 6; }
-      mw = Math.min(110, mw);
-      const mh = rows === 1 ? 62 : 36, sh = rows * (mh + 4) + 10;
-      for (const g of earlier) {
-        const strip = h('div', { class: 'strip', 'data-group': g }, h('h3', null, g === FINAL ? 'Финал: ' : `Глава ${g}: `, h('small', null, 'найденное раньше')),
-          h('div', { class: 'minis' }, finds.filter(f => f.group === g).map(f => {
-            const m = h('div', { class: 'mini' }, f.img ? h('img', { src: f.img, alt: '' }) : h('span', { style: `-webkit-line-clamp:${Math.floor((mh - 6) / 14)}` }, f.t));
-            return box(m, 0, 0, mw, mh);
-          })));
-        box(strip, LEFT, y, width, sh);
-        stage.append(strip);
-        y += sh;
-      }
-      y += 8;
-    }
+    /* every clue of the evening stays on the board, in the order found; there is one layout for a few and one for many */
+    if (finds.length > (side ? 12 : 14) || finds.reduce((n, f) => n + f.e.length, 0) > 18) renderWall(finds, last, width, fresh);
+    else renderWeb(finds, last, width, side, chipCols, centreOut, chipW, fresh);
+    if (side) renderNotes(s.notes, fresh);
+  }
 
-    /* the current chapter: two blocks of cards with the named things between them */
-    const cur = finds.filter(f => f.group === group);
-    const chips = chipsFor(finds, group, chipCols);
-    const chipH = chips.length <= chipCols * 2 ? 66 : 56;
+  /* few clues and few threads: names in the middle, clues above and below, every thread drawn */
+  function renderWeb(finds, last, width, side, chipCols, centreOut, chipW, fresh) {
+    const y = TOP, cur = finds;
+    const chips = chipsFor(finds, chipCols);
+    const chipH = 66;
     const chipRows = Math.ceil(chips.length / chipCols);
     const bandH = chipRows ? chipRows * (chipH + 10) - 10 : 0;
-    const cols = side && cur.length <= 24 ? COLS - 1 : COLS;
-    const R = Math.max(2, Math.ceil(cur.length / cols));
-    const topRows = Math.ceil(R / 2), lowRows = R - topRows;
-    const space = BOTTOM - (y + 6);
-    const simple = R === 2 && chipRows <= 2;                // threads cross nothing: draw them on top
-    const dense = R > 4;                                    // many clues: thinner, paler threads
-    const air = simple ? 110 : R <= 3 ? 70 : 44;            // room for threads above and below the band
-    const ch = Math.min(300, Math.floor((space - bandH - air - (R - 1) * ROWGAP) / R));
+    const cols = side ? COLS - 1 : COLS;
+    const R = 2, topRows = 1, lowRows = 1;
+    const simple = chipRows <= 2, dense = false;
+    const ch = Math.min(300, Math.floor((BOTTOM - y - 6 - bandH - 110 - ROWGAP) / 2));
     const cw = (width - GAP * (cols - 1)) / cols;
     const topY = y + 6;
-    const topEnd = topY + topRows * (ch + ROWGAP) - ROWGAP;
-    const lowY = BOTTOM - (lowRows * (ch + ROWGAP) - ROWGAP);
+    const topEnd = topY + ch;
+    const lowY = BOTTOM - ch;
     const bandY = Math.round((topEnd + lowY - bandH) / 2);
 
     const chipAt = new Map();
     chips.forEach((id, i) => {
       const e = ENT.get(id);
-      const el = h('div', { class: `chip ${e.kind}${chipH > 52 ? ' big' : ''}${fresh('chip-' + group + id)}`, 'data-ent': id });
+      const el = h('div', { class: `chip ${e.kind}${chipH > 52 ? ' big' : ''}${fresh('chip-' + id)}`, 'data-ent': id });
       const icon = s_('svg', { viewBox: '0 0 34 40' });
       icon.innerHTML = SILHOUETTE[e.kind] || SILHOUETTE.place;
       const long = e.name.split(' ').some(w => w.length > 9);
@@ -465,8 +445,102 @@
       }
     }
     stage.append(under, pins);
-    if (side) renderNotes(s.notes, fresh);
   }
+
+  /* many clues: names along the top with a number each, the same numbers on the clues that name them.
+     Threads are drawn for one name at a time, in turn, so the board stays readable without touching it. */
+  const HUES = ['#c4302b', '#1f6fb2', '#2e7d32', '#8e3fa8', '#b35c00', '#00797a', '#a3265f', '#5c5fc4', '#6d4c2f', '#4f6b00'];
+  const MAX_NAMES_ROWS = 3;
+  let spot = null;      // the current wall, for the rotation
+  function renderWall(finds, last, width, fresh) {
+    const nameCols = width > 1600 ? 10 : 8;
+    const names = chipsFor(finds, nameCols);
+    const nameW = (width - 10 * (nameCols - 1)) / nameCols, nameH = 52;
+    const nameRows = Math.ceil(names.length / nameCols);
+    const bandH = nameRows ? nameRows * (nameH + 8) - 8 : 0;
+    const chipAt = new Map();
+    names.forEach((id, i) => {
+      const e = ENT.get(id), hue = HUES[i % HUES.length];
+      const el = h('div', { class: `tag ${e.kind}${fresh('chip-' + id)}`, 'data-ent': id, style: `--hue:${hue}` },
+        h('i', null, String(i + 1)), h('b', null, e.name), e.stamp ? h('span', { class: 'stamp' }, e.stamp) : null);
+      const x = LEFT + (i % nameCols) * (nameW + 10), y = TOP + Math.floor(i / nameCols) * (nameH + 8);
+      box(el, x, y, nameW, nameH);
+      stage.append(el);
+      chipAt.set(id, { el, x, y, hue, n: i + 1, cards: [] });
+    });
+
+    const top = TOP + bandH + (bandH ? 18 : 6);
+    const space = BOTTOM - top;
+    const gap = finds.length > 60 ? 9 : 12;
+    let best = null;
+    for (let cols = 5; cols <= 18; cols++) {
+      const rows = Math.ceil(finds.length / cols);
+      const w = (width - gap * (cols - 1)) / cols, hgt = Math.min(250, (space - gap * (rows - 1)) / rows);
+      const score = Math.min(w / 1.3, hgt);
+      if (hgt > 40 && (!best || score > best.score)) best = { cols, w, hgt: Math.floor(hgt), score };
+    }
+    const { cols, w: cw, hgt: ch } = best;
+    const hot = finds.filter(f => f.batch === last).length <= 3;
+    const placed = finds.map((f, i) => {
+      const x = LEFT + (i % cols) * (cw + gap), y = top + Math.floor(i / cols) * (ch + gap);
+      const marks = f.e.filter(id => chipAt.has(id));
+      const el = h('div', { class: `card wall ${f.kind}${f.img ? ' photo' : ''}`, 'data-key': f.key },
+        f.img ? h('div', { class: 'pic' }, h('img', { src: f.img, alt: '' })) : null,
+        h('div', { class: 'lab' }, f.t),
+        !f.img && f.x ? h('div', { class: 'x' }, f.x) : null,
+        marks.length ? h('div', { class: 'marks' }, marks.map(id => h('i', { style: `--hue:${chipAt.get(id).hue}` }, String(chipAt.get(id).n)))) : null);
+      box(el, x, y, cw, ch);
+      const newest = hot && f.batch === last;
+      if (newest) el.classList.add('new');
+      if (fresh(f.key)) el.classList.add('pop');
+      stage.append(el);
+      marks.forEach(id => chipAt.get(id).cards.push({ el, x: x + cw / 2, y: y + 8 }));
+      return { f, el, x, y, newest };
+    });
+    placed.forEach(p => fitWall(p.el, ch));
+    const b = placed.find(p => p.newest);
+    if (b) stage.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(b.x + cw - 80, 1810), b.y - 14));
+    const layer = s_('svg', { class: 'pins', width: 1920, height: 1080 });
+    stage.append(layer);
+    spot = { layer, cards: placed.map(p => p.el), names: [...chipAt.values()].filter(c => c.cards.length), at: -1 };
+  }
+  // the biggest type that fits: the title first, then as many lines of the excerpt as there is room for
+  function fitWall(el, hgt) {
+    const lab = el.querySelector('.lab'), x = el.querySelector('.x'), marks = el.querySelector('.marks');
+    const free = hgt - 14 - (marks ? 26 : 0);
+    let size = hgt >= 180 ? 23 : hgt >= 130 ? 20 : hgt >= 100 ? 18 : 16;
+    const lines = el.classList.contains('photo') ? (hgt < 140 ? 1 : 2) : x && hgt >= 130 ? 3 : 5;
+    lab.style.webkitLineClamp = Math.max(1, Math.min(lines, Math.floor(free / (size * 1.15))));
+    for (; size > 15; size--) { lab.style.fontSize = size + 'px'; if (lab.scrollHeight <= lab.clientHeight + 1 && lab.scrollWidth <= lab.clientWidth + 1) break; }
+    lab.style.fontSize = size + 'px';
+    if (lab.scrollWidth > lab.clientWidth + 1) lab.style.overflowWrap = 'anywhere';    // only a word too long even at the smallest size is broken
+    if (!x) return;
+    const xs = hgt >= 180 ? 20 : 17;
+    const room = Math.floor((free - lab.offsetHeight - 6) / (xs * 1.22));
+    if (room < 2) { x.remove(); return; }
+    x.style.fontSize = xs + 'px';
+    x.style.webkitLineClamp = room;
+  }
+  // every other step is a rest with everything bright
+  function rotate() {
+    if (!spot || !spot.layer.isConnected || !spot.names.length) return;
+    spot.layer.replaceChildren();
+    spot.cards.forEach(el => { el.classList.remove('dim', 'lit'); el.style.removeProperty('--hue'); });
+    spot.names.forEach(n => n.el.classList.remove('lit'));
+    spot.at = (spot.at + 1) % (spot.names.length * 2);
+    if (spot.at % 2 === 0) return;
+    const n = spot.names[(spot.at - 1) / 2];
+    const mine = new Set(n.cards.map(c => c.el));
+    spot.cards.forEach(el => el.classList.add(mine.has(el) ? 'lit' : 'dim'));
+    mine.forEach(el => el.style.setProperty('--hue', n.hue));
+    n.el.classList.add('lit');
+    const from = [n.x + n.el.offsetWidth / 2, n.y + n.el.offsetHeight - 4];
+    for (const c of n.cards) {
+      s_('path', { d: `M${from} Q${(from[0] + c.x) / 2},${(from[1] + c.y) / 2 + 18} ${c.x},${c.y}`, stroke: n.hue, 'stroke-width': 4, fill: 'none', opacity: 0.85 }, spot.layer);
+      s_('circle', { cx: c.x, cy: c.y, r: 6, fill: n.hue, stroke: '#fff', 'stroke-width': 2 }, spot.layer);
+    }
+  }
+  setInterval(rotate, 6000);
 
   function render() {
     if (!room) return renderJoin();

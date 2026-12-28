@@ -15,15 +15,6 @@ header button{background:none;border:0;color:inherit;font:inherit;cursor:pointer
 .dot{width:14px;height:14px;border-radius:50%;background:#5fae6b;display:inline-block}
 .dot.off{background:#d23b33}
 
-/* earlier chapters: every clue, all the same size */
-.strip{position:absolute;left:36px;display:flex;align-items:flex-start;border-top:2px solid #ffffff14;padding-top:6px}
-.strip h3{width:200px;flex:none;color:#d0a95a;font:700 24px/1.15 "DejaVu Serif",Georgia,serif;align-self:center}
-.strip h3 small{display:block;font:600 18px Inter,Arial,sans-serif;color:#b8ad97}
-.minis{display:flex;flex-wrap:wrap;gap:4px 6px;flex:1}
-.mini{background:#e3dbc8;box-shadow:0 3px 6px #0009;overflow:hidden;padding:3px 4px;font-size:12px;line-height:1.15;font-weight:600;text-align:center;display:flex;align-items:center;justify-content:center}
-.mini img{width:100%;height:100%;object-fit:cover}
-.mini span{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-
 /* clue cards */
 .card{position:absolute;background:#eee7d6;box-shadow:0 12px 22px #000a,0 2px 4px #0008;z-index:2;display:flex;flex-direction:column;padding:8px 10px 6px}
 /* room for the pins: at the bottom of cards above the names, at the top of cards below them */
@@ -79,6 +70,21 @@ header button{background:none;border:0;color:inherit;font:inherit;cursor:pointer
 svg.wires{position:absolute;left:0;top:0;pointer-events:none;z-index:1}
 svg.wires.over{z-index:4}
 svg.pins{position:absolute;left:0;top:0;pointer-events:none;z-index:7}
+
+/* the whole evening at once */
+.card.wall{padding:7px 8px;overflow:hidden;gap:3px;transition:opacity .6s}
+.card.wall .lab{padding:0;overflow-wrap:normal}
+.card.wall .x{flex:none;line-height:1.22;color:#3a352b}
+.card.wall.call .x{text-align:center}
+.card.wall.lookup .x{font-size:15px}
+.card.wall .marks{margin-top:auto;display:flex;gap:4px;justify-content:center;flex:none;height:23px;overflow:hidden}
+.card.wall .marks i,.tag i{flex:none;min-width:23px;height:23px;border-radius:12px;background:var(--hue);color:#fff;font:800 15px/23px Inter,Arial,sans-serif;font-style:normal;text-align:center;padding:0 4px}
+.card.wall.dim{opacity:.25}
+.card.wall.lit{outline:6px solid var(--hue);z-index:3}
+.tag{position:absolute;z-index:5;background:#eee7d6;box-shadow:0 6px 12px #000a;display:flex;align-items:center;gap:7px;padding:2px 7px;border-bottom:5px solid var(--hue)}
+.tag b{min-width:0;font-size:17px;line-height:1.08;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:break-word}
+.tag.lit{outline:5px solid var(--hue);background:#fff}
+.tag .stamp{position:absolute;right:-6px;bottom:-12px;transform:rotate(-9deg);border:2px solid #b3261e;color:#b3261e;background:#eee7d6;font-weight:800;font-size:11px;padding:0 3px}
 
 /* room code and waiting screens */
 .center{position:absolute;left:0;right:0;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;color:#e9e1d0;text-align:center}
