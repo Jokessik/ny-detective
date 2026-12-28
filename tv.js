@@ -340,9 +340,10 @@
     if (first) seen = new Set();
     const fresh = key => { const is = !first && !seen.has(key); seen.add(key); return is ? ' pop' : ''; };
 
-    const where = s.over ? 'дело закрыто' : s.chapter === FINAL ? 'финал' : `глава ${s.chapter}`;
+    // a case in one piece says nothing about chapters
+    const where = s.over ? 'дело закрыто' : NCH < 2 ? '' : s.chapter === FINAL ? 'финал' : `глава ${s.chapter}`;
     stage.replaceChildren(h('header', null,
-      h('h1', null, META.title + ' ', h('em', null, '· ' + where)),
+      h('h1', null, META.title + ' ', where ? h('em', null, '· ' + where) : null),
       h('div', { class: 'meta' },
         h('span', null, 'Улик на доске: ', h('b', { id: 'count' }, String(finds.length))),
         h('button', { onclick: askRoom, title: 'Другая комната' }, room),
@@ -511,7 +512,7 @@
     let size = hgt >= 180 ? 23 : hgt >= 130 ? 20 : hgt >= 100 ? 18 : 16;
     const lines = el.classList.contains('photo') ? (hgt < 140 ? 1 : 2) : x && hgt >= 130 ? 3 : 5;
     lab.style.webkitLineClamp = Math.max(1, Math.min(lines, Math.floor(free / (size * 1.15))));
-    for (; size > 15; size--) { lab.style.fontSize = size + 'px'; if (lab.scrollHeight <= lab.clientHeight + 1 && lab.scrollWidth <= lab.clientWidth + 1) break; }
+    for (; size > 13; size--) { lab.style.fontSize = size + 'px'; if (lab.scrollHeight <= lab.clientHeight + 1 && lab.scrollWidth <= lab.clientWidth + 1) break; }
     lab.style.fontSize = size + 'px';
     if (lab.scrollWidth > lab.clientWidth + 1) lab.style.overflowWrap = 'anywhere';    // only a word too long even at the smallest size is broken
     if (!x) return;
