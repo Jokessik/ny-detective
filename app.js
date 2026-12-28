@@ -25,15 +25,12 @@
     return v;
   }
   const hex8 = n => n.toString(16).padStart(8, '0');
-  function answerHash(scope, qid, idx) {
-    const s = `${C.salt}|${scope}|${qid}|${idx}`;
-    return hex8(fnv1a(s)) + hex8(fnv1a(Array.from(s).reverse().join(''), 0x01000193));
-  }
 
   /* ---------- case data ---------- */
   const META = open_(C.meta);
-  const LOCS = C.locations.map(l => Object.assign({ id: l.id, visit: l.visit || [], call: l.call || [] }, open_(l.b)));
+  const LOCS = C.locations.map(l => Object.assign({ id: l.id, visit: l.visit || [], call: l.call || [] }, open_(l.b), l.lookup ? { lookup: open_(l.lookup) } : null));
   const LOC = new Map(LOCS.map(l => [l.id, l]));
+  const BRIEF = C.briefing ? open_(C.briefing) : null;
   const NCH = C.chapters.length, FINAL = NCH + 1;
   document.title = META.title;
 
@@ -70,18 +67,29 @@
   let S = null;                  // folded state
 
   /* ---------- events & state ---------- */
-  const TYPES = ['join', 'start', 'open', 'help', 'submit', 'next', 'giveup'];
+  const TYPES = ['join', 'start', 'brief', 'open', 'query', 'help', 'submit', 'next', 'draft', 'mark', 'reveal'];
   function valid(e) {
     return e && typeof e.id === 'string' && /^[\w.\-]{1,80}$/.test(e.id) && Number.isInteger(e.lc) && e.lc > 0 && e.lc < 1e9 &&
       typeof e.by === 'string' && e.by.length <= 24 && TYPES.includes(e.type);
   }
   const cmp = (a, b) => a.lc - b.lc || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const rank = e => `${String(e.lc).padStart(10, '0')}|${e.by}|${JSON.stringify(e, Object.keys(e).sort())}`;
+  // drafts and score marks are editable: the newest write wins; everything else is write-once
+  const editable = e => e.type === 'draft' || e.type === 'mark';
   const maxLc = () => { let m = 0; for (const e of events.values()) if (e.lc > m) m = e.lc; return m; };
 
+  const questionsOf = key => chapterData(key).questions.map(q => open_(q.b));
+  // automatic check of one submission: per question, per scoring element
+  const checked = new Map();
+  function check(key, ans) {
+    const sig = key + JSON.stringify(ans);
+    if (!checked.has(sig)) checked.set(sig, questionsOf(key).map((q, i) => window.Match.score(ans[i] || '', q.elements)));
+    return checked.get(sig);
+  }
+
   function fold() {
-    const s = { players: [], names: new Map(), started: false, chapter: 1, solved: {}, attempts: {}, hints: {}, opens: [], openById: new Map(),
-      allSips: new Set(), gaveUp: false, over: null };
+    const s = { players: [], names: new Map(), started: false, briefed: false, chapter: 1, solved: {}, hints: {}, opens: [], openById: new Map(),
+      queries: [], queryById: new Map(), drafts: {}, marks: {}, reveal: false, allSips: new Set(), over: false };
     const next = new Set();
     let lastDrinker = null;
     for (const e of Array.from(events.values()).sort(cmp)) {
@@ -89,6 +97,7 @@
         if (!s.names.has(e.by)) { s.players.push(e.by); }
         s.names.set(e.by, String(e.name || '?').slice(0, 20));
       } else if (e.type === 'start') s.started = true;
+      else if (e.type === 'brief') s.briefed = true;
       else if (e.type === 'open') {
         const loc = LOC.get(e.loc);
         if (!loc || (e.mode !== 'visit' && e.mode !== 'call') || (e.ver && !loc[e.mode].some(v => v.from === e.ver))) continue;
@@ -100,23 +109,31 @@
           o.drinker = lastDrinker = s.players[(i + 1) % s.players.length];
         }
         s.opens.push(o); s.openById.set(e.id, o);
+      } else if (e.type === 'query') {
+        const loc = LOC.get(e.loc);
+        if (!loc || !loc.lookup || typeof e.q !== 'string') continue;
+        const ch = +e.ch || 1;
+        const hit = window.Match.lookup(e.q, loc.lookup.entries.filter(x => (x.from || 1) <= ch));
+        const r = { ev: e, loc, q: e.q.slice(0, 80), ch, hit };
+        s.queries.push(r); s.queryById.set(e.id, r);
       } else if (e.type === 'help') {
         const ch = String(e.ch), data = chapterData(ch);
         if (!data || !data.hints || !data.hints[e.stage - 1]) continue;
         s.hints[ch] = Math.max(s.hints[ch] || 0, e.stage);
         s.allSips.add(e.id);
-      } else if (e.type === 'submit') {
+      } else if (e.type === 'draft') {
+        if (typeof e.text === 'string') s.drafts[`${e.ch}-${e.i}`] = e;
+      } else if (e.type === 'mark') s.marks[`${e.ch}-${e.i}-${e.k}`] = !!e.v;
+      else if (e.type === 'submit') {
         const ch = String(e.ch), data = chapterData(ch);
-        if (!data || s.solved[ch] || !Array.isArray(e.ans) || (ch === 'f' && s.gaveUp)) continue;
-        const right = data.questions.filter((q, i) => Number.isInteger(e.ans[i]) && answerHash(ch, q.id, e.ans[i]) === q.h).length;
-        const a = { ev: e, right, total: data.questions.length, ok: right === data.questions.length };
-        (s.attempts[ch] = s.attempts[ch] || []).push(a);
-        if (a.ok) s.solved[ch] = a; else s.allSips.add(e.id);
+        if (!data || s.solved[ch] || !Array.isArray(e.ans) || !e.ans.every(a => typeof a === 'string')) continue;
+        // nothing is judged here: marks and penalties appear only on the score screen
+        s.solved[ch] = { ev: e, ans: e.ans, auto: check(ch, e.ans) };
       } else if (e.type === 'next') next.add(+e.ch);
-      else if (e.type === 'giveup') { if (!s.solved.f) s.gaveUp = true; }
+      else if (e.type === 'reveal') s.reveal = true;
     }
     while (s.chapter <= NCH && next.has(s.chapter) && s.solved[s.chapter]) s.chapter++;
-    s.over = s.solved.f ? 'won' : s.gaveUp ? 'gaveup' : null;
+    s.over = !!s.solved.f;
     return s;
   }
   S = fold();
@@ -131,13 +148,14 @@
     if (!have) { events.set(e.id, e); return 'new'; }
     const a = rank(e), b = rank(have);
     if (a === b) return 'same';
-    if (a < b) { events.set(e.id, e); return 'new'; }
+    if (editable(e) ? a > b : a < b) { events.set(e.id, e); return 'new'; }
     return 'stale';
   }
 
-  let changeQueued = false;
+  let changeQueued = false, heavy = false;
   const fresh = [];              // ids waiting to be announced
-  function changed() {
+  function changed(type) {
+    if (type !== 'draft') heavy = true;   // typing must not redraw the whole app
     if (changeQueued) return;
     changeQueued = true;
     setTimeout(() => {
@@ -145,7 +163,9 @@
       persist();
       S = fold();
       const ids = fresh.splice(0);
-      refresh();
+      if (heavy) refresh();
+      heavy = false;
+      syncDrafts();
       announce(ids);
     }, 30);
   }
@@ -158,8 +178,18 @@
     fresh.push(ev.id);
     persist();
     S = fold();
-    changed();
+    changed(ev.type);
     return true;
+  }
+  // write or overwrite an editable event (draft text, score mark)
+  function put(ev) {
+    const have = events.get(ev.id);
+    ev.lc = Math.max(maxLc(), have ? have.lc : 0) + 1; ev.by = myId;
+    events.set(ev.id, ev);
+    publish(ev);
+    persist();
+    S = fold();
+    changed(ev.type);
   }
 
   /* ---------- sync ---------- */
@@ -219,7 +249,7 @@
       if (r === 'new') {
         publish(ev, l);                      // bridge to the other broker
         if (live) fresh.push(ev.id);
-        changed();
+        changed(ev.type);
       } else if (r === 'stale') {
         client.publish(topic, JSON.stringify(events.get(ev.id)), { qos: 1, retain: true });
       }
@@ -249,7 +279,7 @@
   }
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) hiddenAt = Date.now();
+    if (document.hidden) { hiddenAt = Date.now(); typing.forEach((t, k) => { const [key, i] = k.split('-'); flushDraft(key, +i); }); }
     else if (hiddenAt && Date.now() - hiddenAt > 4000) { hiddenAt = 0; reconnectAll(); }
   });
   window.addEventListener('online', reconnectAll);
@@ -257,9 +287,7 @@
   window.addEventListener('pageshow', e => { if (e.persisted) reconnectAll(); });
   window.addEventListener('storage', e => {          // two tabs on one phone
     if (room && e.key === 'sd:' + eventsKey() && e.newValue) {
-      let got = false;
-      for (const ev of JSON.parse(e.newValue)) if (valid(ev) && merge(ev) === 'new') got = true;
-      if (got) changed();
+      for (const ev of JSON.parse(e.newValue)) if (valid(ev) && merge(ev) === 'new') changed(ev.type);
     }
   });
 
@@ -344,38 +372,37 @@
             h('strong', null, meDrinks ? 'Глоток делаешь ты!' : `Глоток делает ${nameOf(o.drinker)}`)
           ], { ttl: meDrinks ? 20000 : 6000, key: 'sip-' + id, onclick: mine ? null : () => openPlace(o.loc.id, id) });
         }
+      } else if (e.type === 'query') {
+        const r = S.queryById.get(id);
+        if (r && !mine) toast(`${who} запрашивает «${r.q}»: ${r.hit ? 'есть ответ' : 'ничего не найдено'}`, () => openPlace(r.loc.id));
       } else if (e.type === 'help') {
         notice('sip all', [h('small', null, `${mine ? 'Вы открыли' : who + ' открывает'} подсказку`), h('strong', null, 'Все делают по глотку!')], { ttl: 8000, key: 'all-' + id });
         if (!mine) goTab('case');
       } else if (e.type === 'submit') {
-        const ch = String(e.ch);
-        const a = (S.attempts[ch] || []).find(x => x.ev.id === id);
-        if (!a) continue;
-        if (!a.ok) {
-          notice('sip all', [h('small', null, `${ch === 'f' ? 'Обвинение неверно' : 'Ответ неверен'}: верно ${a.right} из ${a.total}`),
-            h('strong', null, ch === 'f' ? 'Все пьют по шоту!' : 'Все делают по глотку!')], { key: 'all-' + id });
-        } else {
-          closeSheet();
-          goTab('case', true);
-          notice('good', [h('small', null, `${who} отвечает за команду`), h('strong', null, ch === 'f' ? 'Дело раскрыто!' : `Глава ${ch} раскрыта!`)], { ttl: 6000, key: 'ok-' + id });
-        }
-      } else if (e.type === 'next' || e.type === 'start' || e.type === 'giveup') {
+        const ch = String(e.ch), a = S.solved[ch];
+        if (!a || a.ev.by !== e.by) continue;
         closeSheet();
         goTab('case', true);
-        if (!mine) toast(e.type === 'start' ? `${who} начинает игру` : e.type === 'giveup' ? `${who}: сдаёмся` : `${who}: следующая глава`);
+        notice('good', [h('small', null, `${who} отвечает за команду`), h('strong', null, ch === 'f' ? 'Обвинение предъявлено' : 'Ответы приняты')], { ttl: 6000, key: 'ok-' + id });
+      } else if (e.type === 'next' || e.type === 'start' || e.type === 'brief' || e.type === 'reveal') {
+        closeSheet();
+        goTab('case', e.type !== 'reveal');
+        const what = { next: 'следующая глава', start: 'начинает игру', brief: 'открывает дело', reveal: 'открывает результаты' }[e.type];
+        if (!mine) toast(`${who}: ${what}`);
       }
     }
   }
 
   /* ---------- screens ---------- */
-  const ui = { screen: '', tab: 'case', unread: 0, caseSig: '', q: '', cat: '', district: '', logQ: '', openDetails: new Set(), expanded: new Set() };
+  const ui = { screen: '', tab: 'case', unread: 0, caseSig: '', q: '', cat: '', district: '', logQ: '', openDetails: new Set(), expanded: new Set(), lookup: {} };
 
   function refresh() {
-    const want = !room || !S.names.has(myId) ? 'welcome' : !S.started ? 'lobby' : 'game';
+    const want = !room || !S.names.has(myId) ? 'welcome' : !S.started ? 'lobby' : BRIEF && !S.briefed ? 'briefing' : 'game';
     if (want !== ui.screen) {
       ui.screen = want;
       if (want === 'welcome') renderWelcome();
       else if (want === 'lobby') renderLobby();
+      else if (want === 'briefing') renderBriefing();
       else renderGame();
       return;
     }
@@ -545,6 +572,17 @@
     updateConn();
   }
 
+  /* ----- briefing: read aloud before the game starts ----- */
+  const briefText = () => paras(BRIEF.text);
+  function renderBriefing() {
+    app.replaceChildren(h('div', { class: 'lobby briefing' },
+      h('div', { class: 'lobby-top' }, connBadge(), h('button', { class: 'btn link', onclick: leaveRoom }, 'Выйти')),
+      h('p', { class: 'kicker' }, 'Прочтите вслух всей командой'),
+      h('div', { class: 'paper brief' }, h('h2', null, BRIEF.title), briefText()),
+      h('button', { class: 'btn primary big', id: 'brief', onclick: () => emit({ id: 'brief', type: 'brief' }) }, 'Начать расследование')));
+    updateConn();
+  }
+
   /* ----- game shell ----- */
   function renderGame() {
     mapReset();
@@ -575,7 +613,7 @@
   }
   function updateHeader() {
     const el = document.getElementById('chapline');
-    if (el) el.textContent = S.over ? 'Дело закрыто' : S.chapter === FINAL ? 'Финал' : `Глава ${S.chapter} из ${NCH}`;
+    if (el) el.textContent = S.over ? (S.reveal ? 'Результаты' : 'Разбор дела') : S.chapter === FINAL ? 'Финал' : `Глава ${S.chapter} из ${NCH}`;
   }
 
   /* ----- case tab ----- */
@@ -591,53 +629,126 @@
   const docCards = n => open_(C.chapters[n - 1].docs).map((d, i) =>
     details(`doc-${n}-${i}`, d.title, [d.img ? picture(d.img, d.title) : null, paras(d.text)]));
 
-  const selKey = key => `sel:${C.gid}:${room}:${key}`;
-  function questionBlock(key, label) {
-    const data = chapterData(key);
-    const sel = store.get(selKey(key), []);
-    const attempts = S.attempts[key] || [];
-    const btn = h('button', { class: 'btn primary big', 'data-submit': true }, label);
-    const sync = () => { btn.disabled = !data.questions.every((q, i) => Number.isInteger(sel[i])); };
-    const blocks = data.questions.map((q, i) => {
-      const body = open_(q.b);
-      const group = h('div', { class: 'options' }, body.options.map((o, j) => {
-        const b = h('button', { class: 'opt' + (sel[i] === j ? ' on' : ''), 'data-q': i, 'data-o': j, 'aria-pressed': String(sel[i] === j) }, o);
-        b.addEventListener('click', () => {
-          sel[i] = j; store.set(selKey(key), sel);
-          for (const other of group.children) { other.classList.toggle('on', other === b); other.setAttribute('aria-pressed', String(other === b)); }
-          sync();
-        });
-        return b;
-      }));
-      return h('div', { class: 'question' }, h('h4', null, `${i + 1}. ${body.text}`), group);
-    });
-    btn.addEventListener('click', () => {
-      const ans = data.questions.map((q, i) => sel[i]);
-      dialog(key === 'f' ? 'Выдвинуть обвинение?' : 'Ответить за всю команду?',
-        key === 'f' ? 'Ошибка стоит каждому по шоту.' : 'Если хоть один ответ неверен, все делают по глотку.', 'Да',
-        () => {
-          const n = (S.attempts[key] || []).length;
-          if (!S.solved[key]) emit({ id: `s-${key}-${n}-${ans.join('.')}`, type: 'submit', ch: key, ans });
-        });
-    });
-    sync();
-    const last = attempts[attempts.length - 1];
-    return h('div', { class: 'questions' }, blocks,
-      last ? h('p', { class: 'verdict' }, `Прошлая попытка (${nameOf(last.ev.by)}): верных ответов ${last.right} из ${last.total}.`) : null,
-      btn);
+  function newspaper(n) {
+    const ch = C.chapters[n - 1];
+    if (!ch.paper) return null;
+    const p = open_(ch.paper);
+    return details(`paper-${n}`, `Газета «${p.name}», ${p.date}`, h('div', { class: 'gazette' },
+      h('div', { class: 'masthead' }, h('b', null, p.name), h('span', null, p.date)),
+      h('div', { class: 'columns' }, p.items.map(it => h('div', { class: 'item' + (it.k ? ' ' + it.k : '') }, it.h ? h('h5', null, it.h) : null, paras(it.t))))));
   }
+  const materials = n => [newspaper(n), docCards(n)];
+
+  // Shared drafts: whatever one phone types shows up on the others; the newest text wins.
+  const draftText = (key, i) => S.drafts[`${key}-${i}`]?.text || '';
+  const typing = new Map();            // "key-i" -> {timer, at}
+  function saveDraft(key, i, text) {
+    const k = `${key}-${i}`, t = typing.get(k) || {};
+    clearTimeout(t.timer);
+    t.at = Date.now(); t.text = text; t.dirty = true;
+    t.timer = setTimeout(() => flushDraft(key, i), 350);
+    typing.set(k, t);
+  }
+  function flushDraft(key, i) {
+    const t = typing.get(`${key}-${i}`);
+    if (!t || !t.dirty) return;
+    clearTimeout(t.timer); t.dirty = false;
+    if (!S.solved[key] && t.text !== draftText(key, i)) put({ id: `d-${key}-${i}`, type: 'draft', ch: key, i, text: t.text });
+  }
+  const grow = a => { a.style.height = 'auto'; if (a.scrollHeight) a.style.height = a.scrollHeight + 2 + 'px'; };
+  function syncDrafts() {
+    for (const a of app.querySelectorAll('textarea[data-q]')) {
+      const key = a.dataset.key, i = +a.dataset.q, k = `${key}-${i}`, ev = S.drafts[k];
+      if (!ev || typing.get(k)?.dirty || a.value === ev.text) continue;
+      const at = a.selectionStart, end = a.selectionEnd, same = a.value;
+      a.value = ev.text;
+      if (document.activeElement === a) {
+        // keep the cursor beside the same words
+        const shift = ev.text.startsWith(same.slice(0, at)) ? 0 : ev.text.length - same.length;
+        a.setSelectionRange(Math.max(0, at + shift), Math.max(0, end + shift));
+      }
+      grow(a);
+      const who = a.parentNode.querySelector('.who');
+      if (who && ev.by !== myId) {
+        who.textContent = `Правит: ${nameOf(ev.by)}`;
+        clearTimeout(who._t); who._t = setTimeout(() => { who.textContent = ''; }, 3000);
+      }
+    }
+  }
+
+  function questionBlock(key, label) {
+    const qs = questionsOf(key);
+    const blocks = qs.map((q, i) => {
+      const a = h('textarea', { rows: 3, maxlength: 1200, 'data-q': i, 'data-key': key, placeholder: 'Ваш ответ своими словами…',
+        oninput: () => { grow(a); saveDraft(key, i, a.value); }, onblur: () => flushDraft(key, i) });
+      a.value = typing.get(`${key}-${i}`)?.dirty ? typing.get(`${key}-${i}`).text : draftText(key, i);
+      setTimeout(() => grow(a));
+      return h('div', { class: 'question' }, h('h4', null, `${i + 1}. ${q.text}`), a, h('small', { class: 'who' }));
+    });
+    const btn = h('button', { class: 'btn primary big', 'data-submit': true }, label);
+    btn.addEventListener('click', () => {
+      qs.forEach((q, i) => flushDraft(key, i));
+      const empty = qs.filter((q, i) => !draftText(key, i).trim()).length;
+      dialog(key === 'f' ? 'Выдвинуть обвинение?' : 'Отправить ответы за всю команду?',
+        (empty ? `Без ответа вопросов: ${empty}. ` : '') + 'Это единственная попытка, исправить потом нельзя. Что угадано, а что нет, узнаете только в самом конце.' +
+        (key === 'f' ? ' Неверно названный убийца стоит каждому по шоту.' : ''), 'Отправить',
+        () => { if (!S.solved[key]) emit({ id: `s-${key}`, type: 'submit', ch: key, ans: qs.map((q, i) => draftText(key, i).slice(0, 1200)) }); });
+    });
+    return h('div', { class: 'questions' }, h('p', { class: 'muted' }, 'Черновики общие: пишет любой, видят все. Отправляет кто-то один за всю команду.'), blocks, btn);
+  }
+  // what the team answered, without any marks
+  const ownAnswers = key => S.solved[key] ? details('ans-' + key, 'Наши ответы', questionsOf(key).map((q, i) =>
+    h('div', { class: 'answered' }, h('small', null, `${i + 1}. ${q.text}`), h('p', null, S.solved[key].ans[i] || '—')))) : null;
+
+  const debrief = () => h('div', { class: 'debrief' }, String(open_(C.final.solution)).split(/\n{2,}/).map(p =>
+    (p.length < 80 && p === p.toUpperCase() ? h('h3', null, p) : h('p', null, p))));
+
+  /* ----- score screen, after the final ----- */
+  function scoreScreen() {
+    let got = 0, max = 0, shot = false;
+    const failed = [];             // chapter questions with less than half of the points
+    const keys = C.chapters.map((c, i) => String(i + 1)).concat('f');
+    const sections = keys.map(key => {
+      const sub = S.solved[key];
+      const rows = questionsOf(key).map((q, i) => {
+        let qGot = 0, qMax = 0;
+        const list = h('div', { class: 'scoreq' },
+        h('h4', null, q.text),
+        h('p', { class: 'given' }, sub?.ans[i] || '— без ответа —'),
+        h('ul', { class: 'elements' }, q.elements.map((el, k) => {
+          const auto = !!sub?.auto[i][k], mark = S.marks[`${key}-${i}-${k}`];
+          const ok = mark === undefined ? auto : mark;
+          max += el.points; qMax += el.points; if (ok) { got += el.points; qGot += el.points; }
+          if (el.culprit && !ok) shot = true;
+          return h('li', { class: ok ? 'ok' : 'no' }, h('button', { 'data-mark': `${key}-${i}-${k}`, 'aria-pressed': String(ok),
+            onclick: () => put({ id: `m-${key}-${i}-${k}`, type: 'mark', ch: key, i, k, v: !ok }) },
+          h('b', null, ok ? '✓' : '✗'), h('span', null, el.label, ok !== auto ? h('em', null, ' (исправлено вручную)') : null),
+          h('i', null, `${ok ? el.points : 0}/${el.points}`)));
+        })));
+        if (key !== 'f' && qGot * 2 < qMax) failed.push(`глава ${key}, вопрос ${i + 1}`);
+        return list;
+      });
+      return [h('h3', null, key === 'f' ? 'Финал' : `Глава ${key}. ${open_(C.chapters[+key - 1].title)}`), rows];
+    });
+    return [h('div', { class: 'total' }, h('span', null, 'Счёт команды'), h('b', { id: 'total' }, `${got} из ${max}`)),
+      h('p', { class: 'muted' }, 'Проверка автоматическая. Если она вас не поняла, нажмите на строку: отметка переключится у всех.'),
+      h('div', { class: 'penalty paper', id: 'penalty' }, h('h3', null, 'Расплата за ошибки'),
+        h('p', { class: shot ? 'verdict' : '' }, shot ? 'Главный виновник назван неверно: каждому по шоту.' : 'Главный виновник назван верно: шота нет.'),
+        h('p', null, failed.length ? `Проваленных вопросов в главах: ${failed.length}. Глотков каждому: ${failed.length}.` : 'Проваленных вопросов в главах нет: глотков за ответы нет.'),
+        failed.length ? h('p', { class: 'muted' }, `Проваленный вопрос — меньше половины баллов: ${failed.join('; ')}.`) : null),
+      sections];
+  }
+
   function helpBlock(key) {
     const data = chapterData(key);
     if (!data.hints || !data.hints.length) return null;
     const used = S.hints[key] || 0, total = data.hints.length;
     const list = data.hints.slice(0, used).map((b, i) => h('div', { class: 'hint' },
-      h('small', null, i === total - 1 ? 'Ответы' : `Подсказка ${i + 1}`), paras(open_(b))));
+      h('small', null, `Подсказка ${i + 1}`), paras(open_(b))));
     const next = used < total ? h('button', { class: 'btn ghost', 'data-help': true, onclick: () => {
-      const last = used === total - 1;
-      dialog(last ? 'Открыть ответы?' : 'Открыть подсказку?',
-        (last ? 'Это прямые ответы на вопросы главы. ' : '') + 'Все делают по глотку.', 'Открыть',
+      dialog('Открыть подсказку?', 'Все делают по глотку.', 'Открыть',
         () => emit({ id: `h-${key}-${used + 1}`, type: 'help', ch: key, stage: used + 1 }));
-    } }, used === total - 1 ? 'Показать ответы (все делают глоток)' : `Подсказка ${used + 1} из ${total - 1} (все делают глоток)`) : null;
+    } }, `Подсказка ${used + 1} из ${total} (все делают глоток)`) : null;
     return h('div', { class: 'help' }, h('h3', null, 'Помощь'), list, next);
   }
   function pastChapters(upTo) {
@@ -645,7 +756,7 @@
     for (let n = upTo; n >= 1; n--) {
       const ch = C.chapters[n - 1];
       list.push(details('past-' + n, `Глава ${n}. ${open_(ch.title)}`, [
-        paras(open_(ch.intro)), docCards(n), h('div', { class: 'ending' }, h('small', null, 'Итог главы'), paras(open_(ch.ending)))
+        paras(open_(ch.intro)), materials(n), ownAnswers(String(n)), h('div', { class: 'ending' }, h('small', null, 'Итог главы'), paras(open_(ch.ending)))
       ]));
     }
     return list.length ? [h('h3', null, 'Прошлые главы'), list] : null;
@@ -654,44 +765,53 @@
     const el = app.querySelector('.tab[data-tab="case"]');
     if (!el) return;
     const key = S.chapter === FINAL ? 'f' : String(S.chapter);
-    const sig = [S.chapter, !!S.solved[key], (S.attempts[key] || []).map(a => a.ev.id).join(), S.hints[key] || 0, S.over, S.players.map(nameOf).join()].join('/');
+    const marks = S.over ? JSON.stringify(S.marks) : '';
+    const sig = [S.chapter, !!S.solved[key], S.hints[key] || 0, S.reveal, marks, S.players.map(nameOf).join()].join('/');
     if (sig === ui.caseSig) return;
-    const newPage = ui.caseSig.split('/').slice(0, 2).join() !== sig.split('/').slice(0, 2).join();
+    const newPage = ui.caseSig.split('/').slice(0, 2).join() !== sig.split('/').slice(0, 2).join() ||
+      ui.caseSig.split('/')[3] !== sig.split('/')[3];
     ui.caseSig = sig;
     const out = [];
+    const brief = BRIEF ? details('brief', 'Брифинг: о чём дело', briefText()) : null;
     if (S.chapter < FINAL) {
       const ch = C.chapters[S.chapter - 1];
       out.push(h('div', { class: 'kicker' }, `Глава ${S.chapter} из ${NCH}`), h('h2', null, open_(ch.title)));
       if (S.solved[key]) {
-        out.push(h('div', { class: 'ending paper' }, h('div', { class: 'stamp small' }, 'Раскрыто'), paras(open_(ch.ending))),
+        out.push(h('div', { class: 'ending paper' }, h('div', { class: 'stamp small' }, 'Глава закрыта'), paras(open_(ch.ending))),
           h('button', { class: 'btn primary big', 'data-next': true, onclick: () => emit({ id: 'n-' + key, type: 'next', ch: +key }) },
             S.chapter === NCH ? 'К финалу' : 'Следующая глава'),
-          details('intro-' + key, 'Начало главы и материалы', [paras(open_(ch.intro)), docCards(S.chapter)]));
+          ownAnswers(key), details('intro-' + key, 'Начало главы и материалы', [paras(open_(ch.intro)), materials(S.chapter)]));
       } else {
+        if (S.chapter === 1) out.push(brief);
         out.push(h('div', { class: 'intro' }, paras(open_(ch.intro))));
-        const docs = docCards(S.chapter);
-        if (docs.length) out.push(h('h3', null, 'Материалы дела'), docs);
-        out.push(h('h3', null, 'Вопросы главы'), questionBlock(key, 'Ответить'), helpBlock(key));
+        out.push(h('h3', null, 'Материалы дела'), materials(S.chapter));
+        out.push(h('h3', null, 'Вопросы главы'), questionBlock(key, 'Отправить ответы'), helpBlock(key));
       }
+      if (S.chapter > 1) out.push(brief);
       out.push(pastChapters(S.chapter - 1));
     } else if (!S.over) {
       out.push(h('div', { class: 'kicker' }, 'Финал'), h('h2', null, 'Кто виновен?'),
         h('div', { class: 'intro' }, paras(open_(C.final.intro))),
-        questionBlock('f', 'Выдвинуть обвинение'));
-      if ((S.attempts.f || []).length) {
-        out.push(h('button', { class: 'btn ghost', 'data-giveup': true, onclick: () => dialog('Сдаётесь?',
-          'Всей команде откроется полная разгадка. Отменить это нельзя.', 'Сдаёмся', () => emit({ id: 'gu', type: 'giveup' })) }, 'Сдаёмся'));
-      }
-      out.push(pastChapters(NCH));
+        questionBlock('f', 'Выдвинуть обвинение'), brief, pastChapters(NCH));
+    } else if (!S.reveal) {
+      // first the whole story, and only then the score
+      out.push(h('div', { class: 'kicker' }, 'Дело закрыто'), h('h2', null, 'Как всё было на самом деле'),
+        debrief(), h('div', { class: 'ending paper', id: 'epilogue' }, h('div', { class: 'stamp small' }, 'В архив'), paras(open_(C.final.epilogue))),
+        h('button', { class: 'btn primary big', 'data-reveal': true, onclick: () => emit({ id: 'reveal', type: 'reveal' }) }, 'Дальше: результаты команды'));
     } else {
-      out.push(h('div', { class: 'kicker' }, 'Дело закрыто'), h('h2', null, S.over === 'won' ? 'Вы раскрыли дело' : 'Разгадка'),
-        h('div', { class: 'ending paper' }, h('div', { class: 'stamp small' }, S.over === 'won' ? 'Раскрыто' : 'В архив'), paras(open_(C.final.epilogue))),
-        details('solution', 'Как всё было на самом деле', paras(open_(C.final.solution)), S.over === 'gaveup'),
+      out.push(h('div', { class: 'kicker' }, 'Дело закрыто'), h('h2', null, 'Результаты'),
+        scoreScreen(),
+        details('solution', 'Разбор дела: перечитать', debrief()),
         pastChapters(NCH));
     }
     const y = el.scrollTop;
+    const at = document.activeElement, kept = at?.matches?.('textarea[data-q]') ? [at.dataset.key, at.dataset.q, at.selectionStart, at.selectionEnd] : null;
     el.replaceChildren(h('div', { class: 'pad' }, out));
     el.scrollTop = newPage ? 0 : y;
+    if (kept) {
+      const a = el.querySelector(`textarea[data-key="${kept[0]}"][data-q="${kept[1]}"]`);
+      if (a) { a.focus({ preventScroll: true }); a.setSelectionRange(kept[2], kept[3]); }
+    }
   }
 
   /* ----- directory ----- */
@@ -787,7 +907,8 @@
     if (!sheet) return;
     const loc = LOC.get(sheet.id);
     const opened = S.opens.filter(o => o.loc === loc);
-    const sig = [S.chapter, sheet.focus, opened.map(o => o.ev.id + o.drinker + o.ev.by).join()].join('/');
+    const asked = S.queries.filter(r => r.loc === loc);
+    const sig = [S.chapter, sheet.focus, opened.map(o => o.ev.id + o.drinker + o.ev.by).join(), asked.map(r => r.ev.id).join()].join('/');
     if (sig === sheet.sig) return;
     sheet.sig = sig;
     const mode = actionOf(loc);
@@ -805,6 +926,8 @@
       h('h2', null, loc.name),
       h('p', { class: 'muted' }, `${loc.address}, ${loc.district}`, h('br'), `тел. ${loc.phone}`),
       h('div', { class: 'row actions' }, action),
+      // the lookup becomes usable once somebody has actually got through
+      loc.lookup && opened.some(o => o.ver) ? lookupBox(loc, asked) : null,
       h('button', { class: 'btn link', onclick: () => { closeSheet(); goTab('map'); mapFocus(loc); } }, 'Показать на карте'),
       ordered.map(entry),
       ordered.length ? h('button', { class: 'btn ghost big', onclick: closeSheet }, 'Закрыть') : null);
@@ -813,6 +936,32 @@
     body.scrollTop = y;
     const f = body.querySelector('.result');
     if (f && sheet.focus && sheet.shown !== sheet.focus) { sheet.shown = sheet.focus; body.scrollTop = Math.max(0, f.offsetTop - 70); }
+  }
+
+  /* ----- lookups: ask a service by name ----- */
+  function answerCard(r) {
+    return h('article', { class: 'result query' + (r.hit ? '' : ' none'), 'data-ev': r.ev.id },
+      h('small', null, `${r.loc.lookup.label || 'Запрос'} «${r.q}» · ${nameOf(r.ev.by)} · ${r.ch === FINAL ? 'финал' : 'глава ' + r.ch}`),
+      r.hit ? [h('h4', null, r.hit.title), r.hit.img ? picture(r.hit.img, r.hit.title) : null, paras(r.hit.text)] : h('p', { class: 'nothing' }, 'Ничего не найдено.'));
+  }
+  function lookupBox(loc, asked) {
+    const input = h('input', { type: 'search', class: 'lookup-in', placeholder: loc.lookup.prompt, maxlength: 80, autocomplete: 'off', enterkeyhint: 'send', value: ui.lookup[loc.id] || '',
+      oninput: e => { ui.lookup[loc.id] = e.target.value; } });
+    const ask = () => {
+      const q = input.value.trim().slice(0, 80);
+      const key = window.Match.tokens(q).map(t => t.w).join(' ');
+      if (!key) return;
+      const id = `q-${loc.id}-${hex8(fnv1a(key))}-${S.chapter}`;
+      ui.lookup[loc.id] = '';
+      input.value = '';
+      input.blur();
+      if (!emit({ id, type: 'query', loc: loc.id, q, ch: S.chapter })) toast('Это уже спрашивали: ответ ниже');
+      sheet.sig = ''; sheet.asked = id; renderSheet();
+    };
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') ask(); });
+    return h('div', { class: 'lookup' }, loc.lookup.head ? h('p', null, loc.lookup.head) : null, h('div', { class: 'row' }, input, h('button', { class: 'btn primary', 'data-ask': true, onclick: ask }, loc.lookup.button || 'Запросить')),
+      h('p', { class: 'muted' }, 'Увидит вся команда. Ошибка глотка не стоит.'),
+      asked.slice().reverse().map(answerCard));
   }
 
   /* ----- notebook ----- */
@@ -826,7 +975,17 @@
     const q = norm(ui.logQ);
     const rows = [];
     let shownCh = null;
-    for (const o of S.opens.slice().reverse()) {
+    const all = S.opens.concat(S.queries).sort((a, b) => cmp(b.ev, a.ev));
+    for (const o of all) {
+      if (o.ev.type === 'query') {
+        if (q && !norm(`${o.loc.name} ${o.q} ${o.hit ? o.hit.title + ' ' + o.hit.text : ''}`).includes(q)) continue;
+        if (o.ch !== shownCh) { shownCh = o.ch; rows.push(h('li', { class: 'letter' }, o.ch === FINAL ? 'Финал' : `Глава ${o.ch}`)); }
+        rows.push(h('li', { class: 'note', 'data-ev': o.ev.id },
+          h('button', { class: 'note-head', onclick: () => openPlace(o.loc.id) }, h('b', null, o.loc.name),
+            h('small', null, `${o.loc.lookup.label || 'Запрос'} «${o.q}» · ${nameOf(o.ev.by)}${o.hit ? '' : ' · ничего не найдено'}`)),
+          o.hit ? h('div', { class: 'note-body' }, h('p', null, h('b', null, o.hit.title)), o.hit.img ? picture(o.hit.img, o.hit.title) : null, paras(o.hit.text)) : null));
+        continue;
+      }
       if (q && !norm(`${o.loc.name} ${o.loc.address} ${o.body.text}`).includes(q)) continue;
       const ch = o.ev.ch || 1;
       if (ch !== shownCh) { shownCh = ch; rows.push(h('li', { class: 'letter' }, ch === FINAL ? 'Финал' : `Глава ${ch}`)); }

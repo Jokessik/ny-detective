@@ -98,11 +98,38 @@ details.doc[open] > summary::after { content: "−"; }
 .photo span { display: block; font: .72rem var(--mono); padding: 3px 0; }
 
 .question { margin-bottom: 22px; }
-.options { display: flex; flex-direction: column; gap: 6px; }
-.opt { text-align: left; padding: 10px 12px 10px 40px; min-height: 44px; position: relative; border-radius: 8px; border: 1px solid var(--line); background: var(--bg2); overflow-wrap: anywhere; }
-.opt::before { content: ""; position: absolute; left: 13px; top: 50%; width: 15px; height: 15px; margin-top: -8px; border-radius: 50%; border: 2px solid var(--dim); }
-.opt.on { border-color: var(--accent); background: #3a2d19; }
-.opt.on::before { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 4px, transparent 5px); }
+.question textarea { display: block; width: 100%; min-height: 86px; resize: none; overflow: hidden; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg2); color: var(--text); font: 16px/1.45 var(--sans); }
+.question textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.who { display: block; min-height: 1.3em; color: var(--accent); font-size: .76rem; }
+.answered small { font-weight: 400; text-transform: none; letter-spacing: 0; }
+.total { position: sticky; top: -1px; z-index: 2; display: flex; justify-content: space-between; align-items: baseline; padding: 10px 14px; background: var(--bg3); border: 1px solid var(--accent); border-radius: 8px; }
+.total b { font: 700 1.5rem var(--mono); color: var(--accent); }
+.scoreq { margin-bottom: 20px; }
+.given { border-left: 3px solid var(--line); padding-left: 10px; color: var(--dim); }
+.elements { list-style: none; padding: 0; margin: 0; }
+.elements button { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; margin-bottom: 5px; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg2); line-height: 1.35; }
+.elements span { flex: 1; min-width: 0; }
+.elements i { font: .8rem var(--mono); font-style: normal; white-space: nowrap; }
+.elements em { color: var(--accent); font-size: .8rem; }
+.elements .ok button { border-color: var(--green); }
+.elements .ok b { color: var(--green); }
+.elements .no b { color: var(--red2); }
+.briefing { text-align: left; }
+.brief { font-size: 1.1rem; }
+.brief h2 { font-size: 1.35rem; }
+.gazette { background: #e4dcc6; margin: 0 -8px; padding: 6px 8px; }
+.masthead { text-align: center; border-bottom: 3px double var(--ink); margin-bottom: 8px; padding-bottom: 4px; }
+.masthead b { display: block; font: 700 1.35rem var(--serif); text-transform: uppercase; }
+.masthead span { font: .72rem var(--mono); }
+.columns { columns: 2 150px; column-gap: 14px; column-rule: 1px solid #b7ab8c; font-size: .88rem; line-height: 1.35; }
+.columns .item { break-inside: avoid; border-bottom: 1px solid #b7ab8c; margin-bottom: 8px; }
+.columns h5 { margin: 0 0 3px; font: 700 .92rem var(--serif); }
+.columns .ad { border: 2px solid var(--ink); padding: 5px 6px 0; text-align: center; }
+.lookup { margin: 8px 0; }
+.lookup .row > .btn { flex: 0 0 auto; }
+.result.query { border-left: 4px solid var(--accent); }
+.result h4 { margin-bottom: .4em; }
+.result.none { background: #cfc6b3; }
 .verdict { padding: 10px 12px; border: 1px solid var(--red); border-radius: 8px; color: #f2b0a8; }
 .hint { border: 1px dashed var(--accent); border-radius: 8px; padding: 10px 12px 2px; margin-bottom: 10px; }
 .hint small { color: var(--accent); font: 700 .7rem var(--mono); text-transform: uppercase; letter-spacing: .14em; }
@@ -233,3 +260,8 @@ svg.map .pin.sel circle { stroke: #ffcf5a; stroke-width: 4; }
 .nothing { font-style: italic; }
 details.again { margin: 0 0 10px; opacity: .72; }
 details.again > summary { cursor: pointer; font: .78rem var(--mono); padding: 6px 0; }
+.debrief h3 { margin: 22px 0 8px; }
+.debrief p { font-family: var(--serif); line-height: 1.55; }
+.penalty h3 { margin: 0 0 8px; }
+.penalty .verdict { color: #8f2f27; font-weight: 700; }
+.penalty .muted { color: inherit; opacity: .75; }
