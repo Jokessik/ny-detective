@@ -16,8 +16,9 @@ header button{background:none;border:0;color:inherit;font:inherit;cursor:pointer
 .dot.off{background:#d23b33}
 
 /* earlier chapters: every clue, all the same size */
-.strip{position:absolute;left:36px;right:36px;display:flex;align-items:flex-start;border-top:2px solid #ffffff14;padding-top:6px}
-.strip h3{width:150px;flex:none;color:#d0a95a;font:700 24px "DejaVu Serif",Georgia,serif;align-self:center}
+.strip{position:absolute;left:36px;display:flex;align-items:flex-start;border-top:2px solid #ffffff14;padding-top:6px}
+.strip h3{width:200px;flex:none;color:#d0a95a;font:700 24px/1.15 "DejaVu Serif",Georgia,serif;align-self:center}
+.strip h3 small{display:block;font:600 18px Inter,Arial,sans-serif;color:#b8ad97}
 .minis{display:flex;flex-wrap:wrap;gap:4px 6px;flex:1}
 .mini{background:#e3dbc8;box-shadow:0 3px 6px #0009;overflow:hidden;padding:3px 4px;font-size:12px;line-height:1.15;font-weight:600;text-align:center;display:flex;align-items:center;justify-content:center}
 .mini img{width:100%;height:100%;object-fit:cover}
@@ -49,6 +50,19 @@ header button{background:none;border:0;color:inherit;font:inherit;cursor:pointer
 .lonely-note span{color:#b8ad97;font-size:17px;white-space:nowrap;background:#241c15e6;border-radius:6px;padding:2px 8px}
 .pop{animation:pop .9s cubic-bezier(.2,1.3,.4,1) both}
 @keyframes pop{from{opacity:0;scale:1.35}to{opacity:1;scale:1}}
+
+@font-face{font-family:NoteHand;font-weight:600;font-display:swap;src:url(vendor/caveat-cyrillic-600-normal.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:NoteHand;font-weight:600;font-display:swap;src:url(vendor/caveat-latin-600-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F,U+20AC}
+/* the players' own notes */
+#notes{position:absolute;right:36px;top:100px;width:340px;height:964px;display:flex;flex-direction:column;border-left:3px dashed #ffffff2e;padding-left:18px;z-index:9}
+#notes h3{font:600 52px/1 NoteHand,"Segoe Print",cursive;color:#f2e9d5;text-align:center;padding-bottom:6px}
+.memos{flex:1;min-height:0;overflow:hidden;font:600 40px/1.04 NoteHand,"Segoe Print","Comic Sans MS",cursive;padding:14px 8px 8px}
+.memo{position:relative;padding:14px 16px 8px;margin-bottom:18px;box-shadow:0 10px 16px #000a;overflow-wrap:anywhere;color:#14202e}
+.memo b{display:block;text-align:right;font-weight:600;font-size:.85em;color:#3d4a5c}
+.memo.c0{background:#ffc4d3}.memo.c1{background:#b9defc}.memo.c2{background:#cdeea2}.memo.c3{background:#ffd093}
+.memo.newest{outline:6px solid #fff;box-shadow:0 0 36px 8px #ffffff77}
+.memo em{position:absolute;right:8px;top:-16px;font:800 17px Inter,Arial,sans-serif;font-style:normal;text-transform:uppercase;letter-spacing:1px;background:#fff;color:#1d1a15;border-radius:5px;padding:2px 9px}
+#notes .more{color:#b8ad97;font-size:19px;text-align:center}
 
 /* people, numbers, places literally named */
 .chip{position:absolute;z-index:5;background:#eee7d6;box-shadow:0 8px 16px #000a;display:flex;align-items:center;gap:7px;padding:4px 6px;height:56px}

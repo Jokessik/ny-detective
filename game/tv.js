@@ -1,7 +1,7 @@
 'use strict';
 /* The detective board for a TV: a read-only view of one room.
    It only subscribes: nothing is ever published, so it is not a player, takes no turn for sips and never shows in the lobby.
-   It shows only what the team has already opened; no answers, hints, endings, dead-end flags or scores.
+   It shows only what the team has already opened and the notes the players wrote themselves; no answers, hints, endings, dead-end flags or scores.
    The obfuscation, event validation, merge order and the relevant part of fold() mirror app.js: keep them in step. */
 (function () {
   const C = window.CASE;
@@ -60,13 +60,14 @@
   }
   const cmp = (a, b) => a.lc - b.lc || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const rank = e => `${String(e.lc).padStart(10, '0')}|${e.by}|${JSON.stringify(e, Object.keys(e).sort())}`;
-  const WANTED = ['join', 'start', 'brief', 'open', 'query', 'submit', 'next'];   // the rest never changes the board
+  const WANTED = ['join', 'start', 'brief', 'open', 'query', 'submit', 'next', 'note'];   // the rest never changes the board
   const cacheKey = () => `tv:${C.gid}:${room}`;
 
   function merge(e) {
     if (!WANTED.includes(e.type)) return false;
     const have = events.get(e.id);
-    if (have && rank(e) >= rank(have)) return false;     // all of these are write-once: the earliest copy wins
+    // the players' notes are editable (newest write wins); the rest is write-once (earliest copy wins)
+    if (have && (e.type === 'note' ? rank(e) <= rank(have) : rank(e) >= rank(have))) return false;
     events.set(e.id, e);
     return true;
   }
@@ -146,7 +147,7 @@
   };
 
   function fold() {
-    const finds = [], opens = [], solved = new Set(), next = new Set(), keys = new Set(), shown = new Set();
+    const finds = [], notes = [], opens = [], solved = new Set(), next = new Set(), keys = new Set(), shown = new Set();
     let chapter = 1, started = false, briefed = false, players = 0, batch = 0;
     function add(key, group, kind, body) {
       if (keys.has(key)) return;
@@ -180,12 +181,15 @@
         const ch = +e.ch || 1;
         const hit = window.Match.lookup(e.q, loc.lookup.entries.filter(x => (x.from || 1) <= ch));
         if (hit) add(`q-${loc.id}-${loc.lookup.entries.indexOf(hit)}`, ch, 'lookup', hit);
+      } else if (e.type === 'note') {
+        if (!e.del && typeof e.text === 'string' && typeof e.who === 'string' && Number.isInteger(e.born)) notes.push(e);
       } else if (e.type === 'submit') {
         solved.add(String(e.ch));
       } else if (e.type === 'next') next.add(+e.ch);
       while (chapter <= NCH && next.has(chapter) && solved.has(String(chapter))) { chapter++; materials(chapter); }
     }
-    return { finds, chapter, players, started, over: solved.has('f') };
+    notes.sort((a, b) => b.born - a.born || (a.id < b.id ? -1 : 1));
+    return { finds, notes, chapter, players, started, over: solved.has('f') };
   }
 
   /* ---------- DOM ---------- */
@@ -260,11 +264,12 @@
   const COLS = 7, LEFT = 36, WIDTH = 1848, GAP = 16, ROWGAP = 16, TOP = 100, BOTTOM = 1064;
   const CHIP_COLS = 10, CHIP_GAP = 14, CHIP_W = (WIDTH - CHIP_GAP * (CHIP_COLS - 1)) / CHIP_COLS;
   const CENTRE_OUT = [4, 5, 3, 6, 2, 7, 1, 8, 0, 9];     // a chip keeps its slot; the first ones sit in the middle
+  const SIDE = 340, SIDE_GAP = 24;                       // the column for the players' own notes, on the right
   const CHIP_ROWS = 3;                                   // when there are more, the most recently named stay
 
   // People/numbers/places on the board: named by at least two found clues, one of them in the current chapter.
   // The order is the moment each one got there, so earlier chips never move when later ones appear.
-  function chipsFor(finds, group) {
+  function chipsFor(finds, group, cols) {
     const total = new Map(), latest = new Map(), inGroup = new Set(), order = [], done = new Set();
     for (const f of finds) {
       for (const id of f.e) {
@@ -274,7 +279,7 @@
         if (!done.has(id) && inGroup.has(id) && total.get(id) >= 2) { done.add(id); order.push(id); }
       }
     }
-    const max = CHIP_COLS * CHIP_ROWS;
+    const max = cols * CHIP_ROWS;
     if (order.length <= max) return order;
     const keep = new Set(order.slice().sort((a, b) => latest.get(b) - latest.get(a)).slice(0, max));
     return order.filter(id => keep.has(id));
@@ -307,11 +312,27 @@
   }
   const tilt = key => ((fnv1a(key) % 29) - 14) / 10;
 
+  // the team's own guesses: handwritten sticky notes in their own column, never wired to anything
+  function renderNotes(notes, fresh) {
+    const list = h('div', { class: 'memos' });
+    const more = h('p', { class: 'more' });
+    const col = h('aside', { id: 'notes' }, h('h3', null, 'Наша версия'), list, more);
+    stage.append(col);
+    const els = notes.map((n, i) => h('div', { class: `memo c${fnv1a(n.who) % 4}${i ? '' : ' newest'}${fresh('memo-' + n.id + n.lc)}`, 'data-note': n.id },
+      i ? null : h('em', null, 'свежая'), h('p', null, n.text), h('b', null, `— ${n.who}`)));
+    els.forEach((el, i) => { el.style.rotate = (i ? tilt(notes[i].id) : 0) + 'deg'; list.append(el); });
+    const fits = () => list.scrollHeight <= list.clientHeight;
+    for (const size of [40, 37, 34]) { list.style.fontSize = size + 'px'; if (fits()) break; }
+    let hidden = 0;
+    while (!fits() && list.children.length > 1) { list.lastElementChild.remove(); hidden++; }
+    more.textContent = hidden ? `Ещё ${hidden} — в телефонах, «Блокнот»` : '';
+  }
+
   function renderBoard(s) {
     const finds = s.finds;
     const up = links.filter(l => l.up).length;
     const group = Math.max(...finds.map(f => f.group));
-    const sig = 'board|' + [s.chapter, s.over, up > 0, finds.map(f => f.key).join()].join('|');
+    const sig = 'board|' + [s.chapter, s.over, up > 0, finds.map(f => f.key).join(), s.notes.map(n => `${n.id}:${n.lc}`).join()].join('|');
     if (screen === sig) return;
     screen = sig;
     const last = finds.reduce((m, f) => Math.max(m, f.batch), 0);
@@ -327,23 +348,29 @@
         h('button', { onclick: askRoom, title: 'Другая комната' }, room),
         h('i', { class: 'dot' + (up ? '' : ' off'), title: up ? 'на связи' : 'нет связи' }))));
 
+    const side = s.notes.length ? SIDE + SIDE_GAP : 0;
+    const width = WIDTH - side;
+    const chipCols = side ? 8 : CHIP_COLS;
+    const centreOut = side ? [3, 4, 2, 5, 1, 6, 0, 7] : CENTRE_OUT;
+    const chipW = (width - CHIP_GAP * (chipCols - 1)) / chipCols;
+
     /* earlier chapters: one strip each, every clue, one size for all */
     let y = TOP;
     const earlier = [...new Set(finds.map(f => f.group))].filter(g => g < group).sort();
     if (earlier.length) {
       const most = Math.max(...earlier.map(g => finds.filter(f => f.group === g).length));
-      const space = WIDTH - 150;
+      const space = width - 200;
       let rows = 1, mw = Math.floor(space / most) - 6;
       if (mw < 52) { rows = Math.max(2, Math.ceil(most / Math.floor(space / 58))); mw = Math.floor(space / Math.ceil(most / rows)) - 6; }
       mw = Math.min(110, mw);
       const mh = rows === 1 ? 62 : 36, sh = rows * (mh + 4) + 10;
       for (const g of earlier) {
-        const strip = h('div', { class: 'strip', 'data-group': g }, h('h3', null, g === FINAL ? 'Финал' : `Глава ${g}`),
+        const strip = h('div', { class: 'strip', 'data-group': g }, h('h3', null, g === FINAL ? 'Финал: ' : `Глава ${g}: `, h('small', null, 'найденное раньше')),
           h('div', { class: 'minis' }, finds.filter(f => f.group === g).map(f => {
             const m = h('div', { class: 'mini' }, f.img ? h('img', { src: f.img, alt: '' }) : h('span', { style: `-webkit-line-clamp:${Math.floor((mh - 6) / 14)}` }, f.t));
             return box(m, 0, 0, mw, mh);
           })));
-        box(strip, LEFT, y, null, sh);
+        box(strip, LEFT, y, width, sh);
         stage.append(strip);
         y += sh;
       }
@@ -352,18 +379,19 @@
 
     /* the current chapter: two blocks of cards with the named things between them */
     const cur = finds.filter(f => f.group === group);
-    const chips = chipsFor(finds, group);
-    const chipH = chips.length <= CHIP_COLS * 2 ? 66 : 56;
-    const chipRows = Math.ceil(chips.length / CHIP_COLS);
+    const chips = chipsFor(finds, group, chipCols);
+    const chipH = chips.length <= chipCols * 2 ? 66 : 56;
+    const chipRows = Math.ceil(chips.length / chipCols);
     const bandH = chipRows ? chipRows * (chipH + 10) - 10 : 0;
-    const R = Math.max(2, Math.ceil(cur.length / COLS));
+    const cols = side && cur.length <= 24 ? COLS - 1 : COLS;
+    const R = Math.max(2, Math.ceil(cur.length / cols));
     const topRows = Math.ceil(R / 2), lowRows = R - topRows;
     const space = BOTTOM - (y + 6);
     const simple = R === 2 && chipRows <= 2;                // threads cross nothing: draw them on top
     const dense = R > 4;                                    // many clues: thinner, paler threads
     const air = simple ? 110 : R <= 3 ? 70 : 44;            // room for threads above and below the band
     const ch = Math.min(300, Math.floor((space - bandH - air - (R - 1) * ROWGAP) / R));
-    const cw = (WIDTH - GAP * (COLS - 1)) / COLS;
+    const cw = (width - GAP * (cols - 1)) / cols;
     const topY = y + 6;
     const topEnd = topY + topRows * (ch + ROWGAP) - ROWGAP;
     const lowY = BOTTOM - (lowRows * (ch + ROWGAP) - ROWGAP);
@@ -378,15 +406,15 @@
       const long = e.name.split(' ').some(w => w.length > 9);
       el.append(icon, h('div', null, h('b', { class: long ? 'long' : null }, e.name), e.sub ? h('i', null, e.sub) : null));
       if (e.stamp) el.append(h('span', { class: 'stamp' }, e.stamp));
-      const x = LEFT + CENTRE_OUT[i % CHIP_COLS] * (CHIP_W + CHIP_GAP), cy = bandY + Math.floor(i / CHIP_COLS) * (chipH + 10);
-      box(el, x, cy, CHIP_W, chipH);
+      const x = LEFT + centreOut[i % chipCols] * (chipW + CHIP_GAP), cy = bandY + Math.floor(i / chipCols) * (chipH + 10);
+      box(el, x, cy, chipW, chipH);
       stage.append(el);
       chipAt.set(id, { x, y: cy });
     });
 
     const hot = finds.filter(f => f.batch === last).length <= 3;
     const placed = cur.map((f, i) => {
-      const r = Math.floor(i / COLS), col = i % COLS;
+      const r = Math.floor(i / cols), col = i % cols;
       // odd and even rows of seven take turns: top, bottom, top, bottom
       let low = r % 2 === 1, row = Math.floor(r / 2);
       if (row >= (low ? lowRows : topRows)) { low = !low; row = low ? lowRows - 1 : topRows - 1; }
@@ -423,7 +451,7 @@
         const c = chipAt.get(id);
         const spread = (k - (ids.length - 1) / 2) * Math.min(34, (cw - 40) / ids.length);
         const from = [Math.round(p.x + cw / 2 + spread), p.low ? p.y + 2 : p.y + ch - 2];
-        const to = [Math.round(c.x + CHIP_W / 2 + (p.x - c.x) / 30), p.low ? c.y + chipH - 1 : c.y + 1];
+        const to = [Math.round(c.x + chipW / 2 + (p.x - c.x) / 30), p.low ? c.y + chipH - 1 : c.y + 1];
         thread(from, to, p.newest ? pins : under, p.newest);
         pin(...from); pin(...to);
       });
@@ -437,6 +465,7 @@
       }
     }
     stage.append(under, pins);
+    if (side) renderNotes(s.notes, fresh);
   }
 
   function render() {
@@ -453,5 +482,8 @@
   scale();
   const code = (params.get('room') || store.get('tvroom:' + C.gid, '') || '').toUpperCase().replace(/[^A-Z]/g, '');
   if (code.length === 4) enterRoom(code); else render();
-  if (document.fonts) document.fonts.ready.then(() => { screen = ''; render(); });
+  if (document.fonts) {
+    // notes are fitted by height, so measure again once their font is there
+    Promise.all([document.fonts.load('600 30px NoteHand', 'Версия v'), document.fonts.ready]).catch(() => {}).then(() => { screen = ''; render(); });
+  }
 })();

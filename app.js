@@ -67,15 +67,16 @@
   let S = null;                  // folded state
 
   /* ---------- events & state ---------- */
-  const TYPES = ['join', 'start', 'brief', 'open', 'query', 'help', 'submit', 'next', 'draft', 'mark', 'reveal'];
+  const TYPES = ['join', 'start', 'brief', 'open', 'query', 'help', 'submit', 'next', 'draft', 'mark', 'reveal', 'note'];
+  const NOTE_MAX = 140;
   function valid(e) {
     return e && typeof e.id === 'string' && /^[\w.\-]{1,80}$/.test(e.id) && Number.isInteger(e.lc) && e.lc > 0 && e.lc < 1e9 &&
       typeof e.by === 'string' && e.by.length <= 24 && TYPES.includes(e.type);
   }
   const cmp = (a, b) => a.lc - b.lc || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const rank = e => `${String(e.lc).padStart(10, '0')}|${e.by}|${JSON.stringify(e, Object.keys(e).sort())}`;
-  // drafts and score marks are editable: the newest write wins; everything else is write-once
-  const editable = e => e.type === 'draft' || e.type === 'mark';
+  // drafts, score marks and the team's own notes are editable: the newest write wins; everything else is write-once
+  const editable = e => e.type === 'draft' || e.type === 'mark' || e.type === 'note';
   const maxLc = () => { let m = 0; for (const e of events.values()) if (e.lc > m) m = e.lc; return m; };
 
   const questionsOf = key => chapterData(key).questions.map(q => open_(q.b));
@@ -89,7 +90,7 @@
 
   function fold() {
     const s = { players: [], names: new Map(), started: false, briefed: false, chapter: 1, solved: {}, hints: {}, opens: [], openById: new Map(),
-      queries: [], queryById: new Map(), drafts: {}, marks: {}, reveal: false, allSips: new Set(), over: false };
+      queries: [], queryById: new Map(), drafts: {}, marks: {}, notes: [], reveal: false, allSips: new Set(), over: false };
     const next = new Set();
     let lastDrinker = null;
     for (const e of Array.from(events.values()).sort(cmp)) {
@@ -124,6 +125,9 @@
         if (!data || !data.hints || !data.hints[e.stage - 1]) continue;
         s.hints[ch] = Math.max(s.hints[ch] || 0, e.stage);
         s.allSips.add(e.id);
+      } else if (e.type === 'note') {
+        // one event per note: an edit or a deletion replaces it
+        if (!e.del && typeof e.text === 'string' && typeof e.who === 'string' && Number.isInteger(e.born)) s.notes.push(e);
       } else if (e.type === 'draft') {
         if (typeof e.text === 'string') s.drafts[`${e.ch}-${e.i}`] = e;
       } else if (e.type === 'mark') s.marks[`${e.ch}-${e.i}-${e.k}`] = !!e.v;
@@ -137,6 +141,7 @@
     }
     while (s.chapter <= NCH && next.has(s.chapter) && s.solved[s.chapter]) s.chapter++;
     s.over = !!s.solved.f;
+    s.notes.sort((a, b) => b.born - a.born || (a.id < b.id ? -1 : 1));
     return s;
   }
   S = fold();
@@ -362,6 +367,7 @@
       const mine = e.by === myId;
       const who = nameOf(e.by);
       if (e.type === 'join') { if (!mine) toast(`${who} в игре`); }
+      else if (e.type === 'note') { if (!mine && !e.del && e.born === e.lc) toast(`${who}: новая версия на доске`, () => goTab('log', true)); }
       else if (e.type === 'open') {
         const o = S.openById.get(id);
         if (!o) continue;
@@ -413,7 +419,7 @@
     }
     if (want === 'lobby') renderLobbyPlayers();
     if (want === 'game') {
-      renderCase(); renderList(); renderLog(); mapUpdate(); updateHeader(); renderSheet(); updateSheetBar();
+      renderCase(); renderList(); renderLog(); renderNotes(); mapUpdate(); updateHeader(); renderSheet(); updateSheetBar();
     }
   }
 
@@ -624,7 +630,7 @@
         navBtn('dir', 'Справочник', '<path d="M5 3h13v18H5zM5 7H3m2 5H3m2 5H3M9 8h6M9 12h6"/>'),
         navBtn('map', 'Карта', '<path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/>'),
         navBtn('log', 'Блокнот', '<path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"/>')));
-    renderCase(); renderList(); renderLog(); updateHeader(); updateConn(); updateSheetBar();
+    renderCase(); renderList(); renderLog(); renderNotes(); updateHeader(); updateConn(); updateSheetBar();
     goTab(store.get('tab', 'case'));
   }
   function updateHeader() {
@@ -902,9 +908,11 @@
         details('solution', 'Разбор дела: перечитать', debrief()),
         pastChapters(NCH));
     }
+    out.splice(2, 0, h('div', { class: 'versions', 'data-where': 'case' }));   // under the page heading
     const y = el.scrollTop;
     const at = document.activeElement, kept = at?.matches?.('textarea[data-q]') ? [at.dataset.key, at.dataset.q, at.selectionStart, at.selectionEnd] : null;
     el.replaceChildren(h('div', { class: 'pad' }, out));
+    renderNotes();
     el.scrollTop = newPage ? 0 : y;
     if (kept) {
       const a = el.querySelector(`textarea[data-key="${kept[0]}"][data-q="${kept[1]}"]`);
@@ -1068,7 +1076,8 @@
   /* ----- notebook ----- */
   function buildLog() {
     return [h('div', { class: 'filters' }, h('input', { type: 'search', class: 'search', placeholder: 'Искать в записях…', value: ui.logQ, autocomplete: 'off',
-      oninput: e => { ui.logQ = e.target.value; renderLog(); } })), h('div', { class: 'scroll' }, h('ul', { class: 'log' }))];
+      oninput: e => { ui.logQ = e.target.value; renderLog(); } })),
+      h('div', { class: 'scroll' }, h('div', { class: 'versions', 'data-where': 'log' }), h('ul', { class: 'log' }))];
   }
   function renderLog() {
     const ul = app.querySelector('ul.log');
@@ -1105,6 +1114,64 @@
       rows.push(li);
     }
     ul.replaceChildren(...(rows.length ? rows : [h('li', { class: 'empty' }, q ? 'Ничего не найдено.' : 'Здесь появится всё, что вы узнаете в поездках и по телефону.')]));
+  }
+
+  /* ----- our version: the players' own guesses, shown on the TV board ----- */
+  // anyone may edit or delete any note
+  function editNote(id) {
+    const old = id && S.notes.find(n => n.id === id);
+    if (id && !old) return;
+    const close = () => wrap.remove();
+    const area = h('textarea', { rows: 4, maxlength: NOTE_MAX, placeholder: 'Короткая догадка или вывод…', 'aria-label': 'Наша версия' });
+    area.value = old ? old.text : '';
+    const left = h('small', { class: 'left' });
+    const count = () => { left.textContent = `Осталось знаков: ${NOTE_MAX - area.value.length}`; };
+    area.addEventListener('input', count); count();
+    const save = () => {
+      const text = area.value.replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX);
+      if (!text) { area.focus(); return; }
+      close();
+      const now = old && S.notes.find(n => n.id === id);
+      if (old && !now) return toast('Эту версию уже удалили');
+      if (now && now.text === text) return;
+      if (now) put({ id, type: 'note', text, who: now.who, born: now.born });
+      else put({ id: 'memo-' + rnd(10), type: 'note', text, who: myName || nameOf(myId), born: maxLc() + 1 });
+    };
+    const wrap = h('div', { class: 'dialog-wrap note-edit' },
+      h('div', { class: 'dialog', role: 'dialog' },
+        h('h3', null, old ? 'Изменить версию' : 'Наша версия'),
+        h('p', { class: 'muted' }, old ? `Автор: ${old.who}.` : `Появится на доске на телевизоре с подписью «${myName || nameOf(myId)}». Изменить или удалить может любой.`),
+        area, left,
+        h('div', { class: 'row' },
+          h('button', { class: 'btn ghost', onclick: close }, 'Отмена'),
+          h('button', { class: 'btn primary', 'data-save': true, onclick: save }, old ? 'Сохранить' : 'На доску'))));
+    overlays.append(wrap);
+    area.focus();
+  }
+  function deleteNote(id) {
+    const n = S.notes.find(x => x.id === id);
+    if (!n) return;
+    dialog('Удалить версию?', `«${n.text}» — ${n.who}. Она исчезнет у всех и с доски.`, 'Удалить', () => {
+      const now = S.notes.find(x => x.id === id);
+      if (now) put({ id, type: 'note', text: '', who: now.who, born: now.born, del: true });
+    });
+  }
+  function renderNotes() {
+    for (const el of app.querySelectorAll('.versions')) {
+      const full = el.dataset.where === 'log';
+      const sig = S.notes.map(n => `${n.id}:${n.lc}`).join();
+      if (el.dataset.sig === sig && el.firstChild) continue;
+      el.dataset.sig = sig;
+      el.replaceChildren(...[
+        h('button', { class: 'btn version-add', 'data-note-add': true, onclick: () => editNote() }, '✎ Наша версия — на доску'),
+        full ? S.notes.map(n => h('div', { class: 'sticky', 'data-note': n.id },
+          h('p', null, n.text),
+          h('div', { class: 'sticky-foot' }, h('b', null, `— ${n.who}`),
+            h('button', { 'data-note-edit': true, onclick: () => editNote(n.id) }, 'Изменить'),
+            h('button', { 'data-note-del': true, onclick: () => deleteNote(n.id) }, 'Удалить'))))
+          : S.notes.length ? h('button', { class: 'btn link', 'data-note-all': true, onclick: () => goTab('log', true) }, `Все наши версии: ${S.notes.length}`) : null
+      ].flat().filter(Boolean));
+    }
   }
 
   /* ----- map ----- */
