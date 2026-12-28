@@ -102,9 +102,12 @@
         const loc = LOC.get(e.loc);
         if (!loc || (e.mode !== 'visit' && e.mode !== 'call') || (e.ver && !loc[e.mode].some(v => v.from === e.ver))) continue;
         const o = { ev: e, loc, mode: e.mode, ver: e.ver, body: content(loc, e.mode, e.ver), drinker: null };
-        // opened again with nothing new since the earlier visit: no sip
+        // opened again with nothing new since the earlier visit: an empty trip, like a dead end
         o.repeat = s.opens.some(p => p.loc === loc && p.mode === o.mode && p.ver >= o.ver);
-        if (o.body.dead && !o.repeat && s.players.length) {
+        // but only once per place per chapter: after that it is just re-reading
+        o.free = o.repeat && s.opens.some(p => p.loc === loc && p.mode === o.mode && p.ev.ch === e.ch);
+        o.empty = !o.free && (o.repeat || !!o.body.dead);
+        if (o.empty && s.players.length) {
           const i = s.players.indexOf(lastDrinker);
           o.drinker = lastDrinker = s.players[(i + 1) % s.players.length];
         }
@@ -370,7 +373,7 @@
         if (o.drinker) {
           const meDrinks = o.drinker === myId;
           notice('sip' + (meDrinks ? ' me' : ''), [
-            h('small', null, mine ? `Тупик · ${o.loc.name}` : `${action}. Тупик`),
+            h('small', null, o.repeat ? (mine ? `Ничего нового · ${o.loc.name}` : action) : mine ? `Тупик · ${o.loc.name}` : `${action}. Тупик`),
             h('strong', null, meDrinks ? 'Глоток делаешь ты!' : `Глоток делает ${nameOf(o.drinker)}`)
           ], { ttl: meDrinks ? 20000 : 6000, key: 'sip-' + id, onclick: mine ? null : () => openPlace(o.loc.id, id) });
         }
@@ -641,7 +644,7 @@
     if (!el) return;
     const ch = S.chapter;
     if (ch === FINAL || S.solved[ch]) { el.replaceChildren(); return; }
-    const trips = S.opens.filter(o => o.ev.ch === ch).length;
+    const trips = S.opens.filter(o => o.ev.ch === ch && !o.free).length;
     const level = REMIND_AT.find(n => trips >= n) || 0, seenKey = `remind:${room}:${ch}`;
     const remind = level > store.get(seenKey, 0);
     el.replaceChildren(...[remind ? h('div', { class: 'remind', role: 'status' },
@@ -752,7 +755,7 @@
         row[kind].all++; row[kind][useful ? 'useful' : 'empty']++;
       }
     };
-    for (const o of S.opens) if (played(o) && !o.repeat) count(o, 'trips', !o.body.dead);
+    for (const o of S.opens) if (played(o) && !o.free) count(o, 'trips', !o.empty);
     // a lookup repeats if it brings the same record again, or the same words find nothing again
     const asked = new Set();
     for (const r of S.queries) {
@@ -774,7 +777,7 @@
     return h('div', { class: 'paper', id: 'stats' }, h('h3', null, 'Статистика поездок'),
       table('trips', 'Поездки и звонки'),
       table('asks', 'Запросы'),
-      h('p', { class: 'muted' }, 'За каждые 10 пустых поездок и звонков у одного игрока — шот (итог выше, в расплате). Запросы в этот счёт не идут, повторы, где не было ничего нового, тоже.'));
+      h('p', { class: 'muted' }, 'За каждые 10 пустых поездок и звонков у одного игрока — шот (итог выше, в расплате). Повторная поездка или звонок, где не было ничего нового, тоже пустые. Запросы в этот счёт не идут.'));
   }
   // everything owed in shots, capped per person
   function shotsBlock(wrongCulprit) {
@@ -989,7 +992,7 @@
       o.body.img && !o.repeat ? picture(o.body.img, o.loc.name) : null,
       o.repeat ? null : art(o.body.face, 'face'),
       entryText(o),
-      o.drinker ? h('p', { class: 'drinker' }, `Тупик. Глоток: ${nameOf(o.drinker)}`) : null);
+      o.drinker ? h('p', { class: 'drinker' }, `${o.repeat ? 'Ничего нового' : 'Тупик'}. Глоток: ${nameOf(o.drinker)}`) : null);
   }
   function go(loc, mode, again) {
     const verb = mode === 'visit' ? 'Едем' : 'Звоним';
