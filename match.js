@@ -70,12 +70,19 @@
     while (i < a.length && i < b.length && a[i] === b[i]) i++;
     return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i);
   }
-  function wordIs(w, alt) {
+  // spelling as heard: unstressed vowels mixed up, doubled letters dropped
+  const heard = w => w.replace(/о/g, 'а').replace(/[еэ]/g, 'и').replace(/(.)\1/g, '$1');
+  const swapped = (w, alt) => { for (let i = 1; i + 1 < alt.length; i++) if (w.startsWith(alt.slice(0, i) + alt[i + 1] + alt[i] + alt.slice(i + 2))) return true; return false; };
+  // loose: only for scoring answers, where typos are forgiven more readily than in the archive search fields
+  function wordIs(w, alt, loose) {
     if (alt.endsWith('$')) return w === alt.slice(0, -1);
     if (/^[\d:.]+$/.test(alt)) return w === alt;
     if (w.startsWith(alt)) return true;
+    if (loose && alt.length >= 4 && w[0] === alt[0] && swapped(w, alt)) return true;
+    if (loose && alt.length >= 5 && heard(w).startsWith(heard(alt))) return true;
     // typos in long stems
-    if (alt.length >= 6 && w[0] === alt[0]) return [-1, 0, 1].some(d => w.length >= alt.length + d && oneEdit(w.slice(0, alt.length + d), alt));
+    const a = loose ? heard(alt) : alt, v = loose ? heard(w) : w;
+    if (alt.length >= 6 && v[0] === a[0]) return [-1, 0, 1].some(d => v.length >= a.length + d && oneEdit(v.slice(0, a.length + d), a));
     return false;
   }
   // "a+b": the words must follow each other (one word may stand between)
@@ -90,7 +97,9 @@
       const p = toks[i - k];
       if (!p || p.c !== t.c) break;
       // "не хватало N": the "не" belongs to the verb, not to the figure
-      if (NEG.has(p.w) && !own.has(i - k) && !(k === 2 && /^(хват|достава)/.test(toks[i - 1].w))) return true;
+      // "нет не права", "нет это другой": a leading "нет" answers the question and negates nothing
+      const reply = k === 2 && p.w === 'нет' && (!toks[i - 3] || toks[i - 3].c !== p.c) && /^(не|это|он|она|там|тут)$/.test(toks[i - 1].w);
+      if (NEG.has(p.w) && !own.has(i - k) && !reply && !(k === 2 && /^(хват|достава)/.test(toks[i - 1].w))) return true;
     }
     if (term.subj) {
       const n = toks[i + 1];
@@ -104,7 +113,7 @@
   /* all non-negated places where the pattern matches: arrays of token indexes */
   function find(toks, pattern, ignoreNeg) {
     const terms = parse(pattern), strict = pattern.includes('+');
-    const cand = terms.map(term => toks.reduce((a, t, i) => (term.alts.some(x => wordIs(t.w, x)) ? a.concat(i) : a), []));
+    const cand = terms.map(term => toks.reduce((a, t, i) => (term.alts.some(x => wordIs(t.w, x, true)) ? a.concat(i) : a), []));
     const hits = [], pick = [];
     const rec = k => {
       if (hits.length > 8) return;
@@ -152,6 +161,8 @@
   }
 
   function element(toks, el) {
+    // short replies which count only when they are the whole answer
+    if (el.exact && el.exact.includes(toks.map(t => t.w).join(' '))) return true;
     if (el.culprit) return culpritOk(toks, el) && !has(toks, el.not);
     return has(toks, el.any) && (el.also || []).every(g => has(toks, g)) && !has(toks, el.not);
   }
@@ -165,7 +176,10 @@
     const offer = (e, n) => { if (n > size || (n === size && best && (e.from || 1) > (best.from || 1))) { best = e; size = n; } };
     for (const e of entries) {
       if (digits && (e.code || []).includes(digits)) offer(e, 9);
-      for (const key of e.keys || []) if (key.every(stem => toks.some(t => wordIs(t.w, stem)))) offer(e, key.length);
+      for (const key of e.keys || []) if (key.every(stem => toks.some(t => wordIs(t.w, stem)))) {
+        // a word typed exactly beats one that only passes as a typo (two surnames one letter apart)
+        offer(e, key.length + (key.every(stem => toks.some(t => t.w.startsWith(stem.replace('$', '')))) ? 0.5 : 0));
+      }
     }
     return best;
   }

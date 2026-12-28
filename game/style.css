@@ -133,7 +133,9 @@ details.doc[open] > summary::after { content: "−"; }
 .columns h5 { margin: 0 0 3px; font: 700 .92rem var(--serif); }
 .columns .ad { border: 2px solid var(--ink); padding: 5px 6px 0; text-align: center; }
 .lookup { margin: 8px 0; }
-.lookup .row > .btn { flex: 0 0 auto; }
+.lookup .row { flex-wrap: wrap; }
+.lookup .row > input { flex: 1 0 100%; }
+.lookup .row > .btn { flex: 1 0 100%; }
 .result.query { border-left: 4px solid var(--accent); }
 .result h4 { margin-bottom: .4em; }
 .result.none { background: #cfc6b3; }
