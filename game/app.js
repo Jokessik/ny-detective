@@ -542,7 +542,17 @@
         else { await navigator.clipboard.writeText(link); toast('Ссылка скопирована'); }
       } catch (e) { if (e.name !== 'AbortError') dialog('Ссылка на игру', link, 'Ок', null, { noCancel: true }); }
     } }, 'Отправить ссылку');
-    return h('div', { class: 'invite' }, h('div', { class: 'code-label' }, 'Код игры'), h('div', { class: 'code' }, room), qrBox, share);
+    return h('div', { class: 'invite' }, h('div', { class: 'code-label' }, 'Код игры'), h('div', { class: 'code' }, room), qrBox, share, tvHint());
+  }
+  // how to open the read-only board (tv.html) on a television
+  function tvHint() {
+    const u = new URL('tv.html', location.href);
+    const shown = u.host + u.pathname;
+    u.search = location.search;                       // keeps room (and ?broker= in local tests)
+    u.searchParams.set('room', room);
+    return h('div', { class: 'tvhint muted' }, h('b', null, 'Доска на телевизоре'),
+      h('p', null, 'Откройте на телевизоре или ноутбуке ', h('span', { class: 'tvurl' }, shown), ' и введите код ', room, '.'),
+      h('a', { class: 'btn link', href: u.href, target: '_blank', rel: 'noopener' }, 'Открыть доску здесь'));
   }
   function renderLobby() {
     app.replaceChildren(h('div', { class: 'lobby' },
@@ -703,6 +713,62 @@
   const debrief = () => h('div', { class: 'debrief' }, String(open_(C.final.solution)).split(/\n{2,}/).map(p =>
     (p.length < 80 && p === p.toUpperCase() ? h('h3', null, p) : h('p', null, p))));
 
+  /* ----- trip statistics: shown only on the score screen ----- */
+  const EMPTY_PER_SHOT = 10, MAX_SHOTS = 3;   // per person, all kinds of shots together
+  const plural = (n, one, few, many) => (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 > 20) ? few : many);
+  function tripStats() {
+    const zero = () => ({ all: 0, useful: 0, empty: 0 });
+    const by = new Map(S.players.map(p => [p, { trips: zero(), asks: zero() }]));
+    const team = { trips: zero(), asks: zero() };
+    // only what happened before the accusation: looking around afterwards changes nothing
+    const played = o => !S.solved.f || cmp(o.ev, S.solved.f.ev) < 0;
+    const count = (o, kind, useful) => {
+      for (const row of [by.get(o.ev.by), team]) {
+        if (!row) continue;
+        row[kind].all++; row[kind][useful ? 'useful' : 'empty']++;
+      }
+    };
+    for (const o of S.opens) if (played(o) && !o.repeat) count(o, 'trips', !o.body.dead);
+    // a lookup repeats if it brings the same record again, or the same words find nothing again
+    const asked = new Set();
+    for (const r of S.queries) {
+      if (!played(r)) continue;
+      const what = `${r.loc.id}|${r.hit ? r.hit.title : '?' + window.Match.tokens(r.q).map(t => t.w).join(' ')}`;
+      if (!asked.has(what)) count(r, 'asks', !!r.hit);
+      asked.add(what);
+    }
+    return { by, team };
+  }
+  function statsBlock() {
+    const { by, team } = tripStats();
+    const table = (kind, title) => h('table', { class: 'stats', 'data-kind': kind },
+      h('caption', null, title),
+      h('thead', null, h('tr', null, ['Кто', 'Всего', 'С толком', 'Впустую'].map(t => h('th', null, t)))),
+      h('tbody', null, S.players.map(p => h('tr', { 'data-player': p }, h('th', null, nameOf(p)),
+        ['all', 'useful', 'empty'].map(k => h('td', null, String(by.get(p)[kind][k])))))),
+      h('tfoot', null, h('tr', null, h('th', null, 'Вся команда'), ['all', 'useful', 'empty'].map(k => h('td', null, String(team[kind][k]))))));
+    return h('div', { class: 'paper', id: 'stats' }, h('h3', null, 'Статистика поездок'),
+      table('trips', 'Поездки и звонки'),
+      table('asks', 'Запросы'),
+      h('p', { class: 'muted' }, 'За каждые 10 пустых поездок и звонков у одного игрока — шот (итог выше, в расплате). Запросы в этот счёт не идут, повторы, где не было ничего нового, тоже.'));
+  }
+  // everything owed in shots, capped per person
+  function shotsBlock(wrongCulprit) {
+    const { by } = tripStats();
+    const rows = S.players.map(p => {
+      const culprit = wrongCulprit ? 1 : 0, trips = Math.floor(by.get(p).trips.empty / EMPTY_PER_SHOT);
+      return { p, culprit, trips, n: Math.min(MAX_SHOTS, culprit + trips) };
+    });
+    const shots = n => `${n} ${plural(n, 'шот', 'шота', 'шотов')}`;
+    const why = r => [r.culprit ? 'за виновника 1' : null, r.trips ? `за пустые поездки ${r.trips}` : null].filter(Boolean).join(', ') +
+      (r.culprit + r.trips > MAX_SHOTS ? `; потолок ${MAX_SHOTS}` : '');
+    return [h('h4', null, `Шоты в итоге (не больше ${MAX_SHOTS} на человека)`),
+      rows.some(r => r.n)
+        ? h('ul', { id: 'shots' }, rows.map(r => h('li', { 'data-player': r.p }, h('b', null, `${nameOf(r.p)}: ${shots(r.n)}`), r.n ? ` (${why(r)})` : null)))
+        : h('p', { id: 'shots' }, 'Шотов никому.'),
+      h('p', { class: 'muted' }, 'Вместо алкоголя подойдёт безалкогольный напиток — считается так же.')];
+  }
+
   /* ----- score screen, after the final ----- */
   function scoreScreen() {
     let got = 0, max = 0, shot = false;
@@ -735,7 +801,9 @@
       h('div', { class: 'penalty paper', id: 'penalty' }, h('h3', null, 'Расплата за ошибки'),
         h('p', { class: shot ? 'verdict' : '' }, shot ? 'Главный виновник назван неверно: каждому по шоту.' : 'Главный виновник назван верно: шота нет.'),
         h('p', null, failed.length ? `Проваленных вопросов в главах: ${failed.length}. Глотков каждому: ${failed.length}.` : 'Проваленных вопросов в главах нет: глотков за ответы нет.'),
-        failed.length ? h('p', { class: 'muted' }, `Проваленный вопрос — меньше половины баллов: ${failed.join('; ')}.`) : null),
+        failed.length ? h('p', { class: 'muted' }, `Проваленный вопрос — меньше половины баллов: ${failed.join('; ')}.`) : null,
+        shotsBlock(shot)),
+      statsBlock(),
       sections];
   }
 
@@ -766,7 +834,9 @@
     if (!el) return;
     const key = S.chapter === FINAL ? 'f' : String(S.chapter);
     const marks = S.over ? JSON.stringify(S.marks) : '';
-    const sig = [S.chapter, !!S.solved[key], S.hints[key] || 0, S.reveal, marks, S.players.map(nameOf).join()].join('/');
+    // trips that arrive late (a phone that was offline) must still reach the statistics
+    const trips = S.reveal ? `${S.opens.length}:${S.queries.length}` : '';
+    const sig = [S.chapter, !!S.solved[key], S.hints[key] || 0, S.reveal, marks, trips, S.players.map(nameOf).join()].join('/');
     if (sig === ui.caseSig) return;
     const newPage = ui.caseSig.split('/').slice(0, 2).join() !== sig.split('/').slice(0, 2).join() ||
       ui.caseSig.split('/')[3] !== sig.split('/')[3];

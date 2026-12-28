@@ -1,0 +1,464 @@
+'use strict';
+/* The detective board for a TV: a read-only view of one room.
+   It only subscribes: nothing is ever published, so it is not a player, takes no turn for sips and never shows in the lobby.
+   It shows only what the team has already opened; no answers, hints, endings, dead-end flags or scores.
+   The obfuscation, event validation, merge order and the relevant part of fold() mirror app.js: keep them in step. */
+(function () {
+  const C = window.CASE;
+  const stage = document.getElementById('stage');
+  if (!C) { stage.innerHTML = '<p class="boot">Не удалось загрузить дело. Обновите страницу.</p>'; return; }
+
+  /* ---------- obfuscation (mirrors build.py) ---------- */
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  function fnv1a(s, h = 0x811c9dc5) {
+    for (const b of enc.encode(s)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+    return h >>> 0;
+  }
+  const blobCache = new Map();
+  function open_(blob) {
+    if (blobCache.has(blob)) return blobCache.get(blob);
+    const bin = atob(blob.slice(8));
+    const out = new Uint8Array(bin.length);
+    let x = fnv1a(C.salt + blob.slice(0, 8)) || 0x9e3779b9;
+    for (let i = 0; i < bin.length; i++) {
+      x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0;
+      out[i] = bin.charCodeAt(i) ^ (x >>> 24);
+    }
+    const v = JSON.parse(dec.decode(out));
+    blobCache.set(blob, v);
+    return v;
+  }
+  const hex8 = n => n.toString(16).padStart(8, '0');
+
+  /* ---------- case data ---------- */
+  const META = open_(C.meta);
+  const LOC = new Map(C.locations.map(l => [l.id,
+    Object.assign({ id: l.id, visit: l.visit || [], call: l.call || [] }, open_(l.b), l.lookup ? { lookup: open_(l.lookup) } : null)]));
+  const BRIEF = C.briefing ? open_(C.briefing) : null;
+  const NCH = C.chapters.length, FINAL = NCH + 1;
+  const ENT = new Map((META.board || []).map(e => [e.id, e]));
+  document.title = META.title + ' · доска';
+
+  // same as excerpt() in build.py; only needed for the stock texts of places with nothing to say
+  function excerpt(text, limit = 90) {
+    const flat = String(text).replace(/\s+/g, ' ').trim();
+    let out = '';
+    for (const s of flat.split(/(?<=[.!?»])\s+(?=[«A-ZА-ЯЁ0-9—])/)) {
+      if (out.length + s.length + 1 > limit) break;
+      out = (out + ' ' + s).trim();
+    }
+    if (out.length >= 30 || out === flat) return out;
+    return flat.slice(0, limit).replace(/\s+\S*$/, '') + '…';
+  }
+
+  /* ---------- storage ---------- */
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('sd:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('sd:' + k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
+    del(k) { try { localStorage.removeItem('sd:' + k); } catch (e) { /* ignore */ } }
+  };
+  const rnd = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => (b % 36).toString(36)).join('');
+  const params = new URLSearchParams(location.search);
+  const BROKERS = params.get('broker')
+    ? params.getAll('broker').join(',').split(',').filter(Boolean)
+    : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+  const PREFIX = 'sdet/v1';
+
+  /* ---------- events (receive only) ---------- */
+  let room = null, events = new Map(), links = [], synced = false, syncTimer = null;
+  function valid(e) {
+    return e && typeof e.id === 'string' && /^[\w.\-]{1,80}$/.test(e.id) && Number.isInteger(e.lc) && e.lc > 0 && e.lc < 1e9 &&
+      typeof e.by === 'string' && e.by.length <= 24 && typeof e.type === 'string';
+  }
+  const cmp = (a, b) => a.lc - b.lc || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const rank = e => `${String(e.lc).padStart(10, '0')}|${e.by}|${JSON.stringify(e, Object.keys(e).sort())}`;
+  const WANTED = ['join', 'start', 'brief', 'open', 'query', 'submit', 'next'];   // the rest never changes the board
+  const cacheKey = () => `tv:${C.gid}:${room}`;
+
+  function merge(e) {
+    if (!WANTED.includes(e.type)) return false;
+    const have = events.get(e.id);
+    if (have && rank(e) >= rank(have)) return false;     // all of these are write-once: the earliest copy wins
+    events.set(e.id, e);
+    return true;
+  }
+  let queued = false;
+  function changed() {
+    if (queued) return;
+    queued = true;
+    setTimeout(() => { queued = false; store.set(cacheKey(), Array.from(events.values())); render(); }, 150);
+  }
+  function startLink(l) {
+    const client = window.mqtt.connect(l.url, {
+      clientId: 'sdtv_' + rnd(14), clean: true, keepalive: 20, reconnectPeriod: 2500, connectTimeout: 8000, resubscribe: false
+    });
+    l.client = client;
+    client.on('connect', () => {
+      l.up = true; render();
+      client.subscribe(`${topicBase}/e/#`, { qos: 1 }, err => { if (!err && l.client === client) bumpSync(); });
+    });
+    client.on('message', (topic, payload) => {
+      if (l.client !== client) return;
+      let ev;
+      try { ev = JSON.parse(payload.toString()); } catch (e) { return; }
+      if (!valid(ev) || topic !== `${topicBase}/e/${ev.id}`) return;
+      bumpSync();
+      if (merge(ev)) changed();
+    });
+    const down = () => { if (l.client === client && l.up) { l.up = false; render(); } };
+    client.on('close', down);
+    client.on('offline', down);
+    client.on('error', () => { /* reconnect handles it */ });
+  }
+  function bumpSync() {
+    if (synced) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => { synced = true; render(); }, 1200);
+  }
+  function stopLink(l) {
+    const c = l.client; l.client = null; l.up = false;
+    if (c) { try { c.end(true); } catch (e) { /* ignore */ } }
+  }
+  let topicBase = '';
+  function enterRoom(code) {
+    links.forEach(stopLink);
+    clearTimeout(syncTimer);
+    room = code; synced = false;
+    events = new Map();
+    for (const e of store.get(cacheKey(), [])) if (valid(e)) merge(e);
+    store.set('tvroom:' + C.gid, code);
+    const u = new URL(location.href);
+    u.searchParams.set('room', code);
+    history.replaceState(null, '', u);
+    topicBase = `${PREFIX}/${hex8(fnv1a(C.gid + '|' + room))}${hex8(fnv1a(room + '#' + C.gid))}`;
+    links = BROKERS.map(url => ({ url, client: null, up: false }));
+    links.forEach(startLink);
+    seen = null; screen = '';
+    render();
+  }
+  function askRoom() {
+    links.forEach(stopLink); links = []; clearTimeout(syncTimer);
+    room = null; events = new Map(); screen = '';
+    store.del('tvroom:' + C.gid);
+    const u = new URL(location.href);
+    u.searchParams.delete('room');
+    history.replaceState(null, '', u);
+    render();
+  }
+  function reconnect() { if (room) links.forEach(l => { stopLink(l); startLink(l); }); }
+  window.addEventListener('online', reconnect);
+
+  /* ---------- what has been found, in the order it was found ---------- */
+  const versionText = (loc, mode, ver) => {
+    const v = ver && loc[mode].find(e => e.from === ver);
+    if (v) return open_(v.b);
+    const list = META.filler[mode];                       // a stock text, exactly as the phones show it
+    const text = list[fnv1a(loc.id + mode) % list.length];
+    return { text, card: { t: loc.name, x: excerpt(text), e: loc.ents || [] } };
+  };
+
+  function fold() {
+    const finds = [], opens = [], solved = new Set(), next = new Set(), keys = new Set(), shown = new Set();
+    let chapter = 1, started = false, briefed = false, players = 0, batch = 0;
+    function add(key, group, kind, body, card) {
+      if (keys.has(key)) return;
+      keys.add(key);
+      card = card || body.card || { t: '', x: excerpt(body.text), e: [] };
+      finds.push({ key, group, kind, batch, t: card.t, x: card.x, e: card.e.filter(id => ENT.has(id)), img: body.img || null });
+    }
+    function materials(n) {                               // what the phones show once chapter n begins
+      if (!started || (BRIEF && !briefed) || n > NCH) return;
+      if (n === 1 && BRIEF) add('brief', 1, 'doc', BRIEF);
+      if (shown.has(n)) return;
+      shown.add(n);
+      const ch = C.chapters[n - 1];
+      open_(ch.docs).forEach((d, i) => add(`doc-${n}-${i}`, n, 'doc', d));
+      if (ch.paper) { const p = open_(ch.paper); add(`paper-${n}`, n, 'paper', {}, p.card); }
+    }
+    for (const e of Array.from(events.values()).sort(cmp)) {
+      batch++;
+      if (e.type === 'join') players++;
+      else if (e.type === 'start') { started = true; materials(chapter); }
+      else if (e.type === 'brief') { briefed = true; materials(chapter); }
+      else if (e.type === 'open') {
+        const loc = LOC.get(e.loc);
+        if (!loc || (e.mode !== 'visit' && e.mode !== 'call') || (e.ver && !loc[e.mode].some(v => v.from === e.ver))) continue;
+        // opened again with nothing new: no new card
+        if (opens.some(p => p.loc === loc && p.mode === e.mode && p.ver >= e.ver)) continue;
+        opens.push({ loc, mode: e.mode, ver: e.ver });
+        add(`o-${loc.id}-${e.mode}-${e.ver}`, +e.ch || 1, e.mode, versionText(loc, e.mode, e.ver));
+      } else if (e.type === 'query') {
+        const loc = LOC.get(e.loc);
+        if (!loc || !loc.lookup || typeof e.q !== 'string') continue;
+        const ch = +e.ch || 1;
+        const hit = window.Match.lookup(e.q, loc.lookup.entries.filter(x => (x.from || 1) <= ch));
+        if (hit) add(`q-${loc.id}-${loc.lookup.entries.indexOf(hit)}`, ch, 'lookup', hit);
+      } else if (e.type === 'submit') {
+        solved.add(String(e.ch));
+      } else if (e.type === 'next') next.add(+e.ch);
+      while (chapter <= NCH && next.has(chapter) && solved.has(String(chapter))) { chapter++; materials(chapter); }
+    }
+    return { finds, chapter, players, started, over: solved.has('f') };
+  }
+
+  /* ---------- DOM ---------- */
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const k in attrs || {}) {
+      const v = attrs[k];
+      if (v == null || v === false) continue;
+      if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k === 'class') el.className = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid);
+    return el;
+  }
+  const SVG = 'http://www.w3.org/2000/svg';
+  function s_(tag, attrs, parent) {
+    const el = document.createElementNS(SVG, tag);
+    for (const k in attrs) el.setAttribute(k, attrs[k]);
+    if (parent) parent.append(el);
+    return el;
+  }
+  const box = (el, x, y, w, hgt) => {
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+    if (w != null) el.style.width = w + 'px';
+    if (hgt != null) el.style.height = hgt + 'px';
+    return el;
+  };
+  function scale() {
+    const k = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+    stage.style.transform = `translate(${(window.innerWidth - 1920 * k) / 2}px,${(window.innerHeight - 1080 * k) / 2}px) scale(${k})`;
+  }
+  window.addEventListener('resize', scale);
+
+  /* ---------- screens ---------- */
+  let screen = '';        // signature of what is on the stage
+  let seen = null;        // cards and chips already on the board, so that only new ones animate
+
+  function renderJoin() {
+    if (screen === 'join') return;
+    screen = 'join';
+    const input = h('input', { maxlength: 4, placeholder: 'КОД', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Код комнаты' });
+    const status = h('p', null, 'Код из четырёх букв виден на телефонах: кнопка в правом верхнем углу.');
+    const go = () => {
+      const code = input.value.toUpperCase().replace(/[^A-Z]/g, '');
+      if (code.length === 4) enterRoom(code); else status.textContent = 'Код комнаты: 4 латинские буквы.';
+    };
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    stage.replaceChildren(h('div', { class: 'center' }, h('h1', null, META.title), h('p', null, 'Доска следствия. Введите код игры.'),
+      input, h('button', { class: 'btn', onclick: go }, 'Открыть доску'), status));
+    input.focus();
+  }
+  function renderWait(s) {
+    const up = links.some(l => l.up);
+    const text = !up ? 'Нет связи с сервером, пробуем ещё раз…'
+      : s.started ? 'Команда читает брифинг…'
+        : s.players ? `Игроков в комнате: ${s.players}. Доска оживёт, как только начнётся расследование.`
+          : synced ? 'В этой комнате пока никого нет. Проверьте код.' : 'Ищем игру…';
+    const sig = 'wait|' + text;
+    if (screen === sig) return;
+    screen = sig;
+    stage.replaceChildren(h('div', { class: 'center' }, h('h1', null, META.title), h('div', { class: 'code' }, room), h('p', null, text),
+      h('button', { class: 'btn', onclick: askRoom }, 'Другой код')));
+  }
+
+  const SILHOUETTE = {
+    person: '<circle cx="17" cy="15" r="8"/><path d="M3 40c1-12 7-15 14-15s13 3 14 15z"/>',
+    number: '<path d="M11 8h4l-1 7h6l1-7h4l-1 7h4v4h-5l-1 5h4v4h-5l-1 7h-4l1-7h-6l-1 7H5l1-7H3v-4h4l1-5H5v-4h4zm2 11-1 5h6l1-5z"/>',
+    place: '<path d="M5 34V18l12-9 12 9v16H20V24h-6v10z"/>'
+  };
+  const KIND = { visit: 'Поездка', call: 'Звонок', lookup: 'Справка', doc: 'Материалы дела', paper: 'Газета' };
+  const COLS = 7, LEFT = 36, WIDTH = 1848, GAP = 16, ROWGAP = 16, TOP = 100, BOTTOM = 1064;
+  const CHIP_COLS = 10, CHIP_GAP = 14, CHIP_W = (WIDTH - CHIP_GAP * (CHIP_COLS - 1)) / CHIP_COLS;
+  const CENTRE_OUT = [4, 5, 3, 6, 2, 7, 1, 8, 0, 9];     // a chip keeps its slot; the first ones sit in the middle
+
+  // People/numbers/places on the board: named by at least two found clues, one of them in the current chapter.
+  // The order is the moment each one got there, so earlier chips never move when later ones appear.
+  function chipsFor(finds, group) {
+    const total = new Map(), inGroup = new Set(), order = [], done = new Set();
+    for (const f of finds) {
+      for (const id of f.e) {
+        total.set(id, (total.get(id) || 0) + 1);
+        if (f.group === group) inGroup.add(id);
+        if (!done.has(id) && inGroup.has(id) && total.get(id) >= 2) { done.add(id); order.push(id); }
+      }
+    }
+    return order;
+  }
+
+  function cardEl(f) {
+    return h('div', { class: 'card ' + f.kind, 'data-key': f.key },
+      h('div', { class: 'kind' }, KIND[f.kind]),
+      f.img ? h('div', { class: 'pic' }, h('img', { src: f.img, alt: '' })) : null,
+      h('div', { class: 'body' }, h('div', { class: 'x' }, f.x)),
+      h('div', { class: 'lab' }, f.t));
+  }
+  // shrink the excerpt until it fits, then cut it at a whole line; very low cards keep only the title
+  function fit(el, hgt) {
+    const body = el.querySelector('.body'), x = el.querySelector('.x'), pic = el.querySelector('.pic'), kind = el.querySelector('.kind');
+    el.classList.toggle('tight', hgt < 190);
+    if (hgt < 190 || pic) kind.remove();
+    const bare = () => { el.classList.add('bare'); el.querySelector('.lab').style.webkitLineClamp = Math.max(1, Math.min(3, Math.floor((hgt - 18) / 24.2))); };
+    if (hgt < 96) { body.remove(); pic?.remove(); bare(); return; }
+    if (pic && hgt < 250) { body.remove(); return; }       // a photo and its caption
+    const room = () => pic ? Math.round(hgt * 0.3) : body.clientHeight;
+    let size = hgt >= 240 ? 26 : 23;
+    for (;; size--) {
+      x.style.fontSize = size + 'px';
+      if (x.scrollHeight <= room() || size <= 19) break;
+    }
+    const lines = Math.floor(room() / (size * 1.26));
+    if (lines < 1) { body.remove(); if (!pic) bare(); } else x.style.webkitLineClamp = lines;
+  }
+  const tilt = key => ((fnv1a(key) % 29) - 14) / 10;
+
+  function renderBoard(s) {
+    const finds = s.finds;
+    const up = links.filter(l => l.up).length;
+    const group = Math.max(...finds.map(f => f.group));
+    const sig = 'board|' + [s.chapter, s.over, up > 0, finds.map(f => f.key).join()].join('|');
+    if (screen === sig) return;
+    screen = sig;
+    const last = finds.reduce((m, f) => Math.max(m, f.batch), 0);
+    const first = seen === null;
+    if (first) seen = new Set();
+    const fresh = key => { const is = !first && !seen.has(key); seen.add(key); return is ? ' pop' : ''; };
+
+    const where = s.over ? 'дело закрыто' : s.chapter === FINAL ? 'финал' : `глава ${s.chapter}`;
+    stage.replaceChildren(h('header', null,
+      h('h1', null, META.title + ' ', h('em', null, '· ' + where)),
+      h('div', { class: 'meta' },
+        h('span', null, 'Улик на доске: ', h('b', { id: 'count' }, String(finds.length))),
+        h('button', { onclick: askRoom, title: 'Другая комната' }, room),
+        h('i', { class: 'dot' + (up ? '' : ' off'), title: up ? 'на связи' : 'нет связи' }))));
+
+    /* earlier chapters: one strip each, every clue, one size for all */
+    let y = TOP;
+    const earlier = [...new Set(finds.map(f => f.group))].filter(g => g < group).sort();
+    if (earlier.length) {
+      const most = Math.max(...earlier.map(g => finds.filter(f => f.group === g).length));
+      const space = WIDTH - 150;
+      let rows = 1, mw = Math.floor(space / most) - 6;
+      if (mw < 52) { rows = Math.max(2, Math.ceil(most / Math.floor(space / 58))); mw = Math.floor(space / Math.ceil(most / rows)) - 6; }
+      mw = Math.min(110, mw);
+      const mh = rows === 1 ? 62 : 36, sh = rows * (mh + 4) + 10;
+      for (const g of earlier) {
+        const strip = h('div', { class: 'strip', 'data-group': g }, h('h3', null, g === FINAL ? 'Финал' : `Глава ${g}`),
+          h('div', { class: 'minis' }, finds.filter(f => f.group === g).map(f => {
+            const m = h('div', { class: 'mini' }, f.img ? h('img', { src: f.img, alt: '' }) : h('span', { style: `-webkit-line-clamp:${Math.floor((mh - 6) / 14)}` }, f.t));
+            return box(m, 0, 0, mw, mh);
+          })));
+        box(strip, LEFT, y, null, sh);
+        stage.append(strip);
+        y += sh;
+      }
+      y += 8;
+    }
+
+    /* the current chapter: two blocks of cards with the named things between them */
+    const cur = finds.filter(f => f.group === group);
+    const chips = chipsFor(finds, group);
+    const chipH = chips.length <= CHIP_COLS * 2 ? 66 : 56;
+    const chipRows = Math.ceil(chips.length / CHIP_COLS);
+    const bandH = chipRows ? chipRows * (chipH + 10) - 10 : 0;
+    const R = Math.max(2, Math.ceil(cur.length / COLS));
+    const topRows = Math.ceil(R / 2), lowRows = R - topRows;
+    const space = BOTTOM - (y + 6);
+    const simple = R === 2 && chipRows <= 2;                // threads cross nothing: draw them on top
+    const dense = R > 4;                                    // many clues: thinner, paler threads
+    const air = simple ? 110 : R <= 3 ? 70 : 44;            // room for threads above and below the band
+    const ch = Math.min(300, Math.floor((space - bandH - air - (R - 1) * ROWGAP) / R));
+    const cw = (WIDTH - GAP * (COLS - 1)) / COLS;
+    const topY = y + 6;
+    const topEnd = topY + topRows * (ch + ROWGAP) - ROWGAP;
+    const lowY = BOTTOM - (lowRows * (ch + ROWGAP) - ROWGAP);
+    const bandY = Math.round((topEnd + lowY - bandH) / 2);
+
+    const chipAt = new Map();
+    chips.forEach((id, i) => {
+      const e = ENT.get(id);
+      const el = h('div', { class: `chip ${e.kind}${chipH > 52 ? ' big' : ''}${fresh('chip-' + group + id)}`, 'data-ent': id });
+      const icon = s_('svg', { viewBox: '0 0 34 40' });
+      icon.innerHTML = SILHOUETTE[e.kind] || SILHOUETTE.place;
+      const long = e.name.split(' ').some(w => w.length > 11);
+      el.append(icon, h('div', null, h('b', { class: long ? 'long' : null }, e.name), e.sub ? h('i', null, e.sub) : null));
+      if (e.stamp) el.append(h('span', { class: 'stamp' }, e.stamp));
+      const x = LEFT + CENTRE_OUT[i % CHIP_COLS] * (CHIP_W + CHIP_GAP), cy = bandY + Math.floor(i / CHIP_COLS) * (chipH + 10);
+      box(el, x, cy, CHIP_W, chipH);
+      stage.append(el);
+      chipAt.set(id, { x, y: cy });
+    });
+
+    const hot = finds.filter(f => f.batch === last).length <= 3;
+    const placed = cur.map((f, i) => {
+      const r = Math.floor(i / COLS), col = i % COLS;
+      // odd and even rows of seven take turns: top, bottom, top, bottom
+      let low = r % 2 === 1, row = Math.floor(r / 2);
+      if (row >= (low ? lowRows : topRows)) { low = !low; row = low ? lowRows - 1 : topRows - 1; }
+      const x = LEFT + col * (cw + GAP), cy = low ? lowY + row * (ch + ROWGAP) : topY + row * (ch + ROWGAP);
+      const el = cardEl(f);
+      box(el, x, cy, cw, ch);
+      el.style.transform = `rotate(${tilt(f.key) * (R > 3 ? 0.5 : 1)}deg)`;
+      el.classList.add(low ? 'lower' : 'upper');
+      // a whole chapter's materials arriving at once are not "the newest clue"
+      if (hot && f.batch === last) el.classList.add('new');
+      if (fresh(f.key)) el.classList.add('pop');
+      stage.append(el);
+      return { f, el, x, y: cy, low, newest: hot && f.batch === last };
+    });
+    placed.forEach(p => fit(p.el, ch));
+
+    /* threads: from a clue to what it literally names, never between two clues or two names */
+    const under = s_('svg', { class: 'wires' + (simple ? ' over' : ''), width: 1920, height: 1080 });
+    const pins = s_('svg', { class: 'pins', width: 1920, height: 1080 });
+    const pin = (x, cy, grey) => {
+      s_('circle', { cx: x, cy, r: simple ? 9 : dense ? 4.5 : 6, fill: grey ? '#8d8a84' : '#d23b33', stroke: grey ? '#333' : '#5a100d', 'stroke-width': simple ? 3 : 2 }, pins);
+    };
+    const thread = (p, q, layer, hot) => {
+      const d = `M${p} Q${(p[0] + q[0]) / 2},${(p[1] + q[1]) / 2 + 14} ${q}`;
+      if (!dense || hot) s_('path', { d, transform: 'translate(3,6)', stroke: '#0006', 'stroke-width': 4, fill: 'none' }, layer);
+      s_('path', { d, class: hot ? 'wire hot' : 'wire', stroke: hot ? '#f2c24e' : '#c4302b', 'stroke-width': hot ? 5 : simple ? 4 : dense ? 1.8 : 2.5,
+        // over a full board the newest thread is see-through, so it never hides what a card says
+        opacity: hot ? (simple ? 1 : 0.65) : dense ? 0.6 : 1, fill: 'none' }, layer);
+    };
+    let badge = false;
+    for (const p of placed) {
+      const ids = p.f.e.filter(id => chipAt.has(id));
+      ids.forEach((id, k) => {
+        const c = chipAt.get(id);
+        const spread = (k - (ids.length - 1) / 2) * Math.min(34, (cw - 40) / ids.length);
+        const from = [Math.round(p.x + cw / 2 + spread), p.low ? p.y + 2 : p.y + ch - 2];
+        const to = [Math.round(c.x + CHIP_W / 2 + (p.x - c.x) / 30), p.low ? c.y + chipH - 1 : c.y + 1];
+        thread(from, to, p.newest ? pins : under, p.newest);
+        pin(...from); pin(...to);
+      });
+      if (!ids.length) {
+        pin(p.x + cw / 2, p.y + 3, true);
+        if (simple && !p.low) stage.append(box(h('div', { class: 'lonely-note' }, h('span', null, 'пока ни с чем не связано')), p.x, p.y + ch + 10, cw));
+      }
+      if (p.newest && !badge) {
+        badge = true;
+        stage.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(p.x + cw - 86, 1810), p.y - 18));
+      }
+    }
+    stage.append(under, pins);
+  }
+
+  function render() {
+    if (!room) return renderJoin();
+    const s = fold();
+    if (s.finds.length) renderBoard(s); else renderWait(s);
+  }
+
+  /* ---------- boot ---------- */
+  // keep the TV (or the laptop behind it) awake where the browser allows it
+  const awake = () => { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request('screen').catch(() => {}); };
+  document.addEventListener('visibilitychange', () => { awake(); if (!document.hidden) reconnect(); });
+  awake();
+  scale();
+  const code = (params.get('room') || store.get('tvroom:' + C.gid, '') || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (code.length === 4) enterRoom(code); else render();
+  if (document.fonts) document.fonts.ready.then(() => { screen = ''; render(); });
+})();

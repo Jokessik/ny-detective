@@ -55,6 +55,8 @@ input:focus, select:focus, button:focus-visible, summary:focus-visible { outline
 .code { font: 700 2.6rem/1 var(--mono); letter-spacing: .25em; padding-left: .25em; color: var(--accent); }
 .qr { width: 188px; height: 188px; background: #fff; border-radius: 10px; overflow: hidden; }
 .qr svg { display: block; width: 100%; height: 100%; }
+.tvhint { text-align: center; margin-top: 6px; }
+.tvurl { display: block; font-family: var(--mono); color: var(--accent); overflow-wrap: anywhere; user-select: all; }
 .players { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .players li { padding: 6px 14px; border-radius: 30px; background: var(--bg3); border: 1px solid var(--line); overflow-wrap: anywhere; }
 .players li.me { border-color: var(--accent); }
@@ -265,3 +267,12 @@ details.again > summary { cursor: pointer; font: .78rem var(--mono); padding: 6p
 .penalty h3 { margin: 0 0 8px; }
 .penalty .verdict { color: #8f2f27; font-weight: 700; }
 .penalty .muted { color: inherit; opacity: .75; }
+#stats h3 { margin: 0 0 8px; }
+#stats ul { margin: 0 0 .8em; padding-left: 1.2em; font-weight: 700; color: #8f2f27; }
+#stats .muted { color: inherit; opacity: .75; }
+table.stats { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: .9rem; }
+table.stats caption { text-align: left; font-weight: 700; margin-bottom: 4px; }
+table.stats th, table.stats td { border-bottom: 1px solid #b7ab8c; padding: 4px; text-align: right; }
+table.stats th:first-child { text-align: left; overflow-wrap: anywhere; }
+table.stats thead th { font: 700 .68rem var(--mono); text-transform: uppercase; }
+table.stats tfoot th, table.stats tfoot td { font-weight: 700; border-bottom: 0; }
