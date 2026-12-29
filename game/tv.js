@@ -505,7 +505,8 @@
     // column by column, top to bottom, so that left to right follows the names
     const perCol = Math.ceil(cards.length / cols);
     const hot = finds.filter(f => f.batch === last).length <= 3;
-    const wires = s_('svg', { class: 'pins', width: 1920, height: 1080 });
+    const wires = s_('svg', { class: 'wires', width: 1920, height: 1080 });   // under the cards: no thread ever crosses a text
+    const heads = s_('svg', { class: 'pins', width: 1920, height: 1080 });    // the pins stay on top, in the colour of the name
     const placed = cards.map((f, i) => {
       const col = Math.floor(i / perCol), r = i % perCol;
       const low = r >= topRows;
@@ -531,13 +532,13 @@
         const to = [Math.round(c.x + nameW / 2 + (p.x + cw / 2 - c.x - nameW / 2) / 12), p.low ? c.y + nameH - 3 : c.y + 3];
         const color = p.newest ? '#f2c24e' : c.hue;
         s_('path', { d: `M${from} Q${(from[0] + to[0]) / 2},${(from[1] + to[1]) / 2 + 14} ${to}`, stroke: color,
-          'stroke-width': p.newest ? 5 : finds.length > 60 ? 2 : 2.5, opacity: p.newest ? 0.9 : 0.65, fill: 'none' }, wires);
-        for (const [cx, cy] of [from, to]) s_('circle', { cx, cy, r: 5, fill: color, stroke: '#0008', 'stroke-width': 1.5 }, wires);
+          'stroke-width': p.newest ? 5 : finds.length > 60 ? 2 : 2.5, opacity: p.newest ? 0.9 : 0.75, fill: 'none' }, wires);
+        s_('circle', { cx: from[0], cy: from[1], r: 6, fill: color, stroke: '#0008', 'stroke-width': 1.5 }, heads);
       });
     }
     const n = placed.find(p => p.newest);
     if (n) stage.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(n.x + cw - 80, 1810), n.y - 14));
-    stage.append(wires);
+    stage.append(wires, heads);
   }
   // the biggest type that fits: the title first, then as many lines of the excerpt as there is room for
   function fitWall(el, hgt) {
