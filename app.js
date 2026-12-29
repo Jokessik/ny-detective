@@ -80,7 +80,20 @@
   const maxLc = () => { let m = 0; for (const e of events.values()) if (e.lc > m) m = e.lc; return m; };
 
   const questionsOf = () => C.final.questions.map(q => open_(q.b));
-  const HINTS = CASE1.hints.map(open_);
+  // a pool of single-step nudges; the game picks one itself, never about something already opened
+  const HINTS = open_(CASE1.hints);
+  const HINT = new Map(HINTS.map(x => [x.id, x]));
+  const HINT_LIMIT = 8;
+  function pickHint() {
+    const open = new Set(S.opens.map(o => o.loc.id));
+    for (const r of S.queries) if (r.hit) open.add(`${r.loc.id}.${r.loc.lookup.entries.indexOf(r.hit)}`);
+    const taken = new Set(S.hints.values());
+    const ready = x => (x.after || []).every(id => open.has(id));
+    const left = HINTS.filter(x => !taken.has(x.id));
+    // first the next step the team has a lead to, then any unopened step, then what to compare
+    const leads = left.filter(x => x.need && x.need.some(id => !open.has(id)));
+    return leads.find(ready) || leads[0] || left.find(x => !x.need && ready(x)) || null;
+  }
   // automatic check of one submission: per question, per scoring element
   const checked = new Map();
   function check(key, ans) {
@@ -90,7 +103,7 @@
   }
 
   function fold() {
-    const s = { players: [], names: new Map(), started: false, briefed: false, solved: null, hints: new Set(), opens: [], openById: new Map(),
+    const s = { players: [], names: new Map(), started: false, briefed: false, solved: null, hints: new Map(), opens: [], openById: new Map(),
       queries: [], queryById: new Map(), drafts: {}, marks: {}, notes: [], reveal: false, allSips: new Set(), over: false };
     let lastDrinker = null;
     for (const e of Array.from(events.values()).sort(cmp)) {
@@ -118,8 +131,9 @@
         const r = { ev: e, loc, q: e.q.slice(0, 80), hit };
         s.queries.push(r); s.queryById.set(e.id, r);
       } else if (e.type === 'help') {
-        if (!HINTS[e.stage - 1]) continue;
-        s.hints.add(e.stage);
+        // e.n is the number of the hint in this game: two phones asking at once write the same one
+        if (!(e.n >= 1 && e.n <= HINT_LIMIT) || !HINT.has(e.hint)) continue;
+        s.hints.set(e.n, e.hint);
         s.allSips.add(e.id);
       } else if (e.type === 'note') {
         // one event per note: an edit or a deletion replaces it
@@ -870,16 +884,25 @@
       rows];
   }
 
-  // a handful of hints for the whole evening, chosen by topic
+  // a handful of hints for the whole evening, behind one button
+  function askHint() {
+    const n = S.hints.size + 1;
+    const nothing = () => dialog('Подсказывать больше нечего', 'Всё, что можно подсказать, у вас уже открыто. Глоток делать не надо.', 'Понятно', null, { noCancel: true });
+    if (!pickHint()) return nothing();
+    dialog('Открыть подсказку?', 'Все делают по глотку.', 'Открыть', () => {
+      // chosen at the moment of opening: the team may have moved on while the question was on screen
+      const x = pickHint();
+      if (!x) return nothing();
+      emit({ id: `h-${n}`, type: 'help', n, hint: x.id });
+    });
+  }
   function helpBlock() {
+    const taken = Array.from(S.hints).sort((a, b) => a[0] - b[0]);
+    const left = HINT_LIMIT - S.hints.size;
     return h('div', { class: 'help' }, h('h3', null, 'Помощь'),
-      h('p', { class: 'muted' }, `Подсказок ${HINTS.length} на весь вечер: выберите, на чём застряли. За каждую открытую все делают по глотку.`),
-      HINTS.map((hint, i) => S.hints.has(i + 1)
-        ? h('div', { class: 'hint', 'data-hint': i + 1 }, h('small', null, hint.topic), paras(hint.text))
-        : h('button', { class: 'btn ghost big', 'data-help': i + 1, onclick: () => {
-          dialog(`Подсказка «${hint.topic}»?`, 'Все делают по глотку.', 'Открыть',
-            () => emit({ id: `h-1-${i + 1}`, type: 'help', ch: '1', stage: i + 1 }));
-        } }, hint.topic)));
+      h('p', { class: 'muted' }, `Подсказок ${HINT_LIMIT} на весь вечер, осталось ${left}. За каждую открытую все делают по глотку.`),
+      taken.map(([n, id]) => h('div', { class: 'hint', 'data-hint': n }, paras(HINT.get(id).text))),
+      left > 0 ? h('button', { class: 'btn ghost big', 'data-help': true, onclick: askHint }, 'Подсказка') : null);
   }
   function renderCase() {
     const el = app.querySelector('.tab[data-tab="case"]');

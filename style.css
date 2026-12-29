@@ -141,7 +141,6 @@ details.doc[open] > summary::after { content: "−"; }
 .result.none { background: #cfc6b3; }
 .verdict { padding: 10px 12px; border: 1px solid var(--red); border-radius: 8px; color: #f2b0a8; }
 .hint { border: 1px dashed var(--accent); border-radius: 8px; padding: 10px 12px 2px; margin-bottom: 10px; }
-.hint small { color: var(--accent); font: 700 .7rem var(--mono); text-transform: uppercase; letter-spacing: .14em; }
 
 .filters { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .filters select { min-height: 40px; padding: 4px 8px; }
