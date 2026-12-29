@@ -501,7 +501,7 @@
       const all = lab.offsetHeight + (x ? 4 + x.scrollHeight : 0);
       if (size <= 20 || (!wide(lab) && all <= (pic ? free * 0.3 : free))) break;
     }
-    for (let s = size; s > 16 && (wide(lab) || high()); s--) lab.style.fontSize = s - 1 + 'px';
+    for (let s = size; s > 14 && (wide(lab) || high()); s--) lab.style.fontSize = s - 1 + 'px';
     if (wide(lab)) lab.style.overflowWrap = 'anywhere';
     if (!x) return;
     const room = free - lab.offsetHeight - 4;
