@@ -174,7 +174,7 @@
     const had = stems(title);
     const repeats = v => stems(v).some(a => had.some(b => a === b || (!/\d/.test(a) && (a.startsWith(b) || b.startsWith(a)))));
     const names = ids.map(id => ENT.get(id).name).filter(n => !repeats(n));
-    const numbers = typeof text === 'string' ? text.match(/\d+(?:[:.,]\d+)*|(?:[Пп]олноч|[Пп]олдн|[Оо]диннадцат|[Дд]венадцат|[Дд]есят|[Дд]евят|[Вв]осем|[Вв]осьм)[а-яё]*/g) || [] : [];
+    const numbers = typeof text === 'string' ? text.match(/\d+(?:[:.,\-–]\d+)*|(?:[Пп]олноч|[Пп]олдн|[Оо]диннадцат|[Дд]венадцат|[Дд]есят|[Дд]евят|[Вв]осем|[Вв]осьм)[а-яё]*/g) || [] : [];
     return [...new Set([...names, ...numbers.filter(n => !repeats(n))])];
   }
 
@@ -385,8 +385,9 @@
     return { names: order, cards: finds.slice().sort((a, b) => want.get(a) - want.get(b)) };
   }
   // columns of small slots above and below the band; a picture or a very long title takes two, so that both can be read
-  const big = f => !!f.img || f.t.length > 23;
-  function arrange(cards, cols, topRows, lowRows) {
+  const roomy = f => !!f.img || f.t.length > 23;          // while there is space
+  const crowded = f => f.t.length > 30;                   // when there is not: pictures give way to whole titles
+  function arrange(cards, cols, topRows, lowRows, big) {
     const left = cards.slice(), out = [], tall = Math.max(topRows, lowRows) > 1 ? 2 : 1;
     for (let col = 0; col < cols; col++) {
       for (const [low, rows] of [[false, topRows], [true, lowRows]]) {
@@ -410,23 +411,27 @@
     const nameW = Math.min(230, (width - 10 * (across - 1)) / Math.max(1, across)), nameH = 48;
     const bandH = names.length ? nameRows * (nameH + 8) - 8 : 0;
 
-    const gap = 14, air = finds.length > 60 ? 22 : 36;
+    const gap = finds.length > 60 ? 9 : 14, air = finds.length > 60 ? 12 : 36;
     const space = BOTTOM - TOP - bandH - 2 * air;
-    const units = cards.length + cards.filter(big).length;
-    let best = null;
-    for (let cols = 4; cols <= 16; cols++) {
-      for (let rows = Math.max(2, Math.ceil(units / cols)); rows <= Math.max(2, Math.ceil(units / cols)) + 2; rows++) {
-        const w = (width - gap * (cols - 1)) / cols, hgt = Math.min(430, (space - gap * (rows - 2)) / rows);
-        const score = Math.min(w / 2.2, hgt);             // wide cards: titles stay whole
-        if (hgt < 62 || (best && score <= best.score)) continue;
-        const placed = arrange(cards, cols, Math.ceil(rows / 2), Math.floor(rows / 2));
-        if (placed) best = { rows, w, hgt: Math.floor(hgt), score, placed };
+    let best = null, big = roomy;
+    for (const [rule, least] of [[roomy, 76], [crowded, 76], [crowded, 58]]) {
+      big = rule;
+      const units = cards.length + cards.filter(big).length;
+      for (let cols = 4; cols <= 16; cols++) {
+        for (let rows = Math.max(2, Math.ceil(units / cols)); rows <= Math.max(2, Math.ceil(units / cols)) + 2; rows++) {
+          const w = (width - gap * (cols - 1)) / cols, hgt = Math.min(430, (space - gap * (rows - 2)) / rows);
+          const score = Math.min(w / 2.2, hgt);             // wide cards: titles stay whole
+          if (hgt < least || (best && score <= best.score)) continue;
+          const placed = arrange(cards, cols, Math.ceil(rows / 2), Math.floor(rows / 2), big);
+          if (placed) best = { rows, w, hgt: Math.floor(hgt), score, placed };
+        }
       }
+      if (best) break;
     }
     if (!best) {                                            // far more than an evening can find: thinner cards
-      const rows = Math.ceil(units / 16) + 2;
+      const rows = Math.ceil((cards.length + cards.filter(big).length) / 16) + 2;
       const hgt = Math.floor((space - gap * (rows - 2)) / rows);
-      best = { rows, w: (width - gap * 15) / 16, hgt, placed: arrange(cards, 16, Math.ceil(rows / 2), Math.floor(rows / 2)) || [] };
+      best = { rows, w: (width - gap * 15) / 16, hgt, placed: arrange(cards, 16, Math.ceil(rows / 2), Math.floor(rows / 2), big) || [] };
     }
     const { rows, w: cw, hgt: ch } = best;
     const topRows = Math.ceil(rows / 2), lowRows = rows - topRows;
@@ -451,10 +456,11 @@
     const heads = s_('svg', { class: 'pins', width: 1920, height: 1080 });    // the pins stay on top, in the colour of the name
     const placed = best.placed.map(({ f, col, row, n, low }) => {
       const x = LEFT + col * (cw + gap), y = (low ? lowY : TOP + 4) + row * (ch + gap), tall = n * ch + (n - 1) * gap;
-      const el = h('div', { class: `card wall ${f.kind}${f.img ? ' photo' : ''}${low ? ' lower' : ' upper'}`, 'data-key': f.key },
-        f.img ? h('div', { class: 'pic' }, h('img', { src: f.img, alt: '' })) : null,
+      const img = n > 1 || big(f) ? f.img : null;
+      const el = h('div', { class: `card wall ${f.kind}${img ? ' photo' : ''}${low ? ' lower' : ' upper'}`, 'data-key': f.key },
+        img ? h('div', { class: 'pic' }, h('img', { src: img, alt: '' })) : null,
         h('div', { class: 'lab' }, f.t),
-        !f.img && f.x ? h('div', { class: 'x' }, f.x) : null);
+        !img && f.x ? h('div', { class: 'x' }, f.x) : null);
       box(el, x, y, cw, tall);
       const newest = hot && f.batch === last;
       if (newest) el.classList.add('new');
