@@ -3,7 +3,8 @@
    Pattern: "term term ..." - all terms inside one sentence, close together, any order.
    "a+b" = adjacent and in this order; term = alternatives "a|b|c"; alternative = stem (prefix of a word) or "word$" (exact word).
    A found word is rejected when it is negated ("не X", "без X", "X не ..." for subject terms marked "^").
-   Element: {any:[patterns], also:[[patterns],...] (each group must match too), not:[patterns],
+   Element: {any:[patterns], also:[[patterns],...] (each group must match too), not:[patterns] (same clause only),
+             never:[patterns] (one clause, anywhere in the answer), wide:true (terms may stand anywhere in one sentence),
              culprit:{others:[patterns]}} */
 (function (root) {
   const ONES = {
@@ -45,6 +46,8 @@
     t = t.replace(/(\d)(?=[а-я])/g, '$1 ').replace(/(\d)[,](\d)/g, '$1d$2').replace(/(\d)\s(?=000(\D|$))/g, '$1');
     // times: 10:15, 10.15, 10-15, "в 17 30"
     t = t.replace(/(^|[^\d])([01]?\d|2[0-3])[:.\-]([0-5]\d)(?![\d])/g, '$1$2t$3').replace(/(^|[^\d])(1[7-9]|2[0-3]) ([0-5]\d)(?![\d])/g, '$1$2t$3');
+    // 0.60 with a dot is a decimal, not the end of a sentence (dates keep their dots)
+    t = t.replace(/(^|[^\d.t])(\d+)\.(\d+)(?!\.?\d)/g, '$1$2d$3');
     const out = [];
     let s = 0, c = 0;
     for (const sent of t.split(/[.!?;\n]+/)) {
@@ -111,14 +114,14 @@
   }
 
   /* all non-negated places where the pattern matches: arrays of token indexes */
-  function find(toks, pattern, ignoreNeg) {
+  function find(toks, pattern, ignoreNeg, max = 8, wide = false) {
     const terms = parse(pattern), strict = pattern.includes('+');
     const cand = terms.map(term => toks.reduce((a, t, i) => (term.alts.some(x => wordIs(t.w, x, true)) ? a.concat(i) : a), []));
     const hits = [], pick = [];
     const rec = k => {
-      if (hits.length > 8) return;
+      if (hits.length > max) return;
       if (k === terms.length) {
-        if (Math.max(...pick) - Math.min(...pick) > 4 + terms.length * 3) return;
+        if (!wide && Math.max(...pick) - Math.min(...pick) > 4 + terms.length * 3) return;
         // words that the pattern itself asks for ("не X") do not count as negation
         const own = new Set(pick.filter((i, j) => terms[j].alts.some(a => NEG.has(a.replace('$', '')))));
         if (ignoreNeg || pick.every((i, j) => own.has(i) || !negated(toks, i, terms[j], own))) hits.push(pick.slice());
@@ -135,10 +138,20 @@
     return hits;
   }
   const has = (toks, patterns) => (patterns || []).some(p => find(toks, p).length > 0);
+  /* An exclusion ("not") cancels a claim only inside its own clause: what is said about another place
+     or person elsewhere in a long answer does not take the point away. */
+  function excluded(toks, patterns) {
+    const out = new Set();
+    for (const p of patterns || []) for (const h of find(toks, p, false, 60)) {
+      if (h.every(i => toks[i].c === toks[h[0]].c)) out.add(toks[h[0]].c);
+    }
+    return out;
+  }
+  const stands = (toks, patterns, out, wide) => (patterns || []).some(p => find(toks, p, false, out.size ? 60 : 8, wide).some(h => !h.some(i => out.has(toks[i].c))));
 
   /* "who did it": the right person must be named, and nobody else accused beside them */
   const KILL = /^(убил|убий|убив|ударил|прикончил|нанес|виновн|виноват)/;
-  const ROLE = /^(помог|помощ|помощник|соучаст|сообщ|вывез|увез|приказ|звонил|позвонил|подстав|подброс|прятал|покрыв|знал|жертв|взлом|искал|украл|воровал|врал|лгал|не$|ни$)/;
+  const ROLE = /^(скрыва|подозревали|проверяли|помог|помощ|помощник|соучаст|сообщ|вывез|увез|приказ|звонил|позвонил|подстав|подброс|прятал|покрыв|знал|жертв|взлом|искал|украл|воровал|врал|лгал|не$|ни$)/;
   function culpritOk(toks, el) {
     const mine = [];
     for (const p of el.any) for (const h of find(toks, p)) mine.push(...h);
@@ -163,8 +176,11 @@
   function element(toks, el) {
     // short replies which count only when they are the whole answer
     if (el.exact && el.exact.includes(toks.map(t => t.w).join(' '))) return true;
-    if (el.culprit) return culpritOk(toks, el) && !has(toks, el.not);
-    return has(toks, el.any) && (el.also || []).every(g => has(toks, g)) && !has(toks, el.not);
+    // el.never: a retraction which cancels the claim wherever it stands in the answer
+    if (excluded(toks, el.never).size) return false;
+    const out = excluded(toks, el.not);
+    if (el.culprit) return culpritOk(toks, el) && stands(toks, el.any, out);
+    return stands(toks, el.any, out, el.wide) && (el.also || []).every(g => stands(toks, g, out, el.wide));
   }
   const score = (answer, elements) => { const t = tokens(answer); return elements.map(el => element(t, el)); };
 
