@@ -72,7 +72,7 @@ svg.wires.over{z-index:4}
 svg.pins{position:absolute;left:0;top:0;pointer-events:none;z-index:7}
 
 /* the whole evening at once */
-.card.wall{padding:10px 6px;overflow:hidden;gap:3px}
+.card.wall{padding:8px 3px;overflow:hidden;gap:3px}
 .card.wall .pic img{object-fit:contain}
 .card.wall .x.keys{font-family:inherit;font-style:normal;text-align:center}
 .card.wall .x{line-height:1.2}
