@@ -167,22 +167,15 @@
     return (hard.length ? hard.join(' ') : text).replace(/\s+/g, ' ').trim();
   }
 
-  // For a card too small for the whole of what was said: the times, numbers and names in the text, in the order
-  // they come. The same rule for every clue.
-  function mentions(text) {
-    if (typeof text !== 'string') return [];
-    const known = new Set([...ENT.values()].flatMap(e => e.name.split(/[\s«»,]+/)).filter(w => w.length > 3).map(w => w.slice(0, 4).toLowerCase()));
-    const out = [], seen = new Set();
-    const re = /\d+(?:[:.]\d+)*|(?:[Пп]олноч|[Пп]олдн|[Оо]диннадцат|[Дд]венадцат|[Дд]есят|[Дд]евят|[Вв]осем|[Вв]осьм)[а-яё]*|[А-ЯЁA-Z][а-яёa-z]+(?:-[А-ЯЁ]?[а-яё]+)*/g;
-    let m;
-    while ((m = re.exec(text))) {
-      const w = m[0], digit = /\d/.test(w);
-      const opens = /(^|[.!?…:—\n«"]\s*)$/.test(text.slice(0, m.index));       // a capital that only starts a sentence
-      if (!digit && (w.length < 3 || (opens && !known.has(w.slice(0, 4).toLowerCase())))) continue;
-      const key = digit ? w : w.slice(0, 4).toLowerCase();
-      if (!seen.has(key)) { seen.add(key); out.push(w); }
-    }
-    return out;
+  // For a card too small for the whole of what was said: the names from the case's own list that the clue mentions,
+  // then its times and numbers. Words the title already has are left out. The same rule for every clue.
+  function mentions(text, ids, title) {
+    const stems = v => (v.toLowerCase().match(/[а-яёa-z]{3,}|\d+(?:[:.,]\d+)*/g) || []).map(w => /\d/.test(w) ? w : w.slice(0, Math.max(3, Math.min(5, w.length - 1))));
+    const had = stems(title);
+    const repeats = v => stems(v).some(a => had.some(b => a === b || (!/\d/.test(a) && (a.startsWith(b) || b.startsWith(a)))));
+    const names = ids.map(id => ENT.get(id).name).filter(n => !repeats(n));
+    const numbers = typeof text === 'string' ? text.match(/\d+(?:[:.,]\d+)*|(?:[Пп]олноч|[Пп]олдн|[Оо]диннадцат|[Дд]венадцат|[Дд]есят|[Дд]евят|[Вв]осем|[Вв]осьм)[а-яё]*/g) || [] : [];
+    return [...new Set([...names, ...numbers.filter(n => !repeats(n))])];
   }
 
   function fold() {
@@ -192,7 +185,7 @@
       if (keys.has(key)) return;
       keys.add(key);
       const card = body.card;
-      finds.push({ key, group, kind, batch, t: card.t, x: facts(body.text) || card.x, m: mentions(body.text), e: card.e.filter(id => ENT.has(id)), img: (kind !== 'doc' && body.img) || null });
+      finds.push({ key, group, kind, batch, t: card.t, x: facts(body.text) || card.x, m: mentions(body.text, card.e.filter(id => ENT.has(id)), card.t), e: card.e.filter(id => ENT.has(id)), img: (kind !== 'doc' && body.img) || null });
     }
     function materials(n) {                               // what the phones show once chapter n begins
       if (!started || (BRIEF && !briefed) || n > NCH) return;
@@ -392,7 +385,7 @@
     return { names: order, cards: finds.slice().sort((a, b) => want.get(a) - want.get(b)) };
   }
   // columns of small slots above and below the band; a picture or a very long title takes two, so that both can be read
-  const big = f => !!f.img || f.t.length > 30;
+  const big = f => !!f.img || f.t.length > 23;
   function arrange(cards, cols, topRows, lowRows) {
     const left = cards.slice(), out = [], tall = Math.max(topRows, lowRows) > 1 ? 2 : 1;
     for (let col = 0; col < cols; col++) {
@@ -491,7 +484,7 @@
   // as many whole ones as there is room for. Type stays at 20px or more unless a title cannot fit otherwise.
   function fitWall(el, hgt, keys) {
     const lab = el.querySelector('.lab'), x = el.querySelector('.x'), pic = el.querySelector('.pic');
-    const free = hgt - 14;
+    const free = hgt - 20;                 // clear of the edges, where the pins are
     const wide = e => e.scrollWidth > e.clientWidth + 1;
     const high = () => lab.offsetHeight > (pic ? free * 0.55 : free);
     lab.style.webkitLineClamp = 'unset';
