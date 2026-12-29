@@ -72,18 +72,13 @@ svg.wires.over{z-index:4}
 svg.pins{position:absolute;left:0;top:0;pointer-events:none;z-index:7}
 
 /* the whole evening at once */
-.card.wall{padding:7px 8px;overflow:hidden;gap:3px;transition:opacity .6s}
+.card.wall{padding:8px;overflow:hidden;gap:3px}
 .card.wall .lab{padding:0;overflow-wrap:normal}
 .card.wall .x{flex:none;line-height:1.22;color:#3a352b}
 .card.wall.call .x{text-align:center}
 .card.wall.lookup .x{font-size:15px}
-.card.wall .marks{margin-top:auto;display:flex;gap:4px;justify-content:center;flex:none;height:23px;overflow:hidden}
-.card.wall .marks i,.tag i{flex:none;min-width:23px;height:23px;border-radius:12px;background:var(--hue);color:#fff;font:800 15px/23px Inter,Arial,sans-serif;font-style:normal;text-align:center;padding:0 4px}
-.card.wall.dim{opacity:.25}
-.card.wall.lit{outline:6px solid var(--hue);z-index:3}
-.tag{position:absolute;z-index:5;background:#eee7d6;box-shadow:0 6px 12px #000a;display:flex;align-items:center;gap:7px;padding:2px 7px;border-bottom:5px solid var(--hue)}
-.tag b{min-width:0;font-size:17px;line-height:1.08;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:break-word}
-.tag.lit{outline:5px solid var(--hue);background:#fff}
+.tag{position:absolute;z-index:5;background:#eee7d6;box-shadow:0 6px 12px #000a;display:flex;align-items:center;justify-content:center;text-align:center;padding:2px 7px;border:4px solid var(--hue)}
+.tag b{min-width:0;font-size:18px;line-height:1.08;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:break-word}
 .tag .stamp{position:absolute;right:-6px;bottom:-12px;transform:rotate(-9deg);border:2px solid #b3261e;color:#b3261e;background:#eee7d6;font-weight:800;font-size:11px;padding:0 3px}
 
 /* room code and waiting screens */

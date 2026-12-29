@@ -448,67 +448,101 @@
     stage.append(under, pins);
   }
 
-  /* many clues: names along the top with a number each, the same numbers on the clues that name them.
-     Threads are drawn for one name at a time, in turn, so the board stays readable without touching it. */
-  const HUES = ['#c4302b', '#1f6fb2', '#2e7d32', '#8e3fa8', '#b35c00', '#00797a', '#a3265f', '#5c5fc4', '#6d4c2f', '#4f6b00'];
-  const MAX_NAMES_ROWS = 3;
-  let spot = null;      // the current wall, for the rotation
+  /* many clues: names in a band across the middle, clues above and below, every thread on show and nothing moving on its own.
+     A clue stands as near as possible to the names it mentions, so that its threads stay short. */
+  const HUES = ['#e0453d', '#3d8fd6', '#4caf50', '#b05fc8', '#e07b16', '#12a3a4', '#d14783', '#8183e8', '#b98a63', '#8aa80c'];
+  // order both lists so that what is connected stands close together
+  function untangle(finds, names) {
+    let order = names.slice();
+    const at = () => new Map(order.map((id, i) => [id, i / Math.max(1, order.length - 1)]));
+    const mean = (v, or) => v.length ? v.reduce((a, b) => a + b, 0) / v.length : or;
+    for (let pass = 0; pass < 6; pass++) {
+      const pos = at();
+      const cardAt = finds.map(f => mean(f.e.filter(id => pos.has(id)).map(id => pos.get(id)), null));
+      const near = new Map(order.map(id => [id, mean(finds.flatMap((f, i) => f.e.includes(id) ? [cardAt[i]] : []), pos.get(id))]));
+      order = order.slice().sort((a, b) => near.get(a) - near.get(b) || pos.get(a) - pos.get(b));
+    }
+    const pos = at();
+    const want = new Map(finds.map((f, i) => [f, mean(f.e.filter(id => pos.has(id)).map(id => pos.get(id)), 2 + i)]));   // unconnected ones last
+    return { names: order, cards: finds.slice().sort((a, b) => want.get(a) - want.get(b)) };
+  }
   function renderWall(finds, last, width, fresh) {
     const nameCols = width > 1600 ? 10 : 8;
-    const names = chipsFor(finds, nameCols);
-    const nameW = (width - 10 * (nameCols - 1)) / nameCols, nameH = 52;
-    const nameRows = Math.ceil(names.length / nameCols);
-    const bandH = nameRows ? nameRows * (nameH + 8) - 8 : 0;
+    const found = chipsFor(finds, nameCols);
+    const { names, cards } = untangle(finds, found);
+    const nameRows = Math.max(1, Math.ceil(names.length / nameCols));
+    const across = Math.ceil(names.length / nameRows);
+    const nameW = Math.min(230, (width - 10 * (across - 1)) / Math.max(1, across)), nameH = 52;
+    const bandH = names.length ? nameRows * (nameH + 8) - 8 : 0;
+
+    const gap = 16, air = finds.length > 60 ? 34 : 54;
+    const space = BOTTOM - TOP - bandH - 2 * air;
+    let best = null;
+    for (let cols = 5; cols <= 18; cols++) {
+      let rows = Math.max(2, Math.ceil(finds.length / cols));
+      const w = (width - gap * (cols - 1)) / cols, hgt = Math.min(230, (space - gap * (rows - 2)) / rows);
+      const score = Math.min(w / 1.3, hgt);
+      if (hgt > 40 && (!best || score > best.score)) best = { cols, rows, w, hgt: Math.floor(hgt), score };
+    }
+    const { cols, rows, w: cw, hgt: ch } = best;
+    const topRows = Math.ceil(rows / 2), lowRows = rows - topRows;
+    const topEnd = TOP + 4 + topRows * (ch + gap) - gap;
+    const lowY = BOTTOM - (lowRows * (ch + gap) - gap);
+    const bandY = Math.round((topEnd + lowY - bandH) / 2);
+
     const chipAt = new Map();
+    const step = (width - nameW) / Math.max(1, across - 1);
     names.forEach((id, i) => {
       const e = ENT.get(id), hue = HUES[i % HUES.length];
       const el = h('div', { class: `tag ${e.kind}${fresh('chip-' + id)}`, 'data-ent': id, style: `--hue:${hue}` },
-        h('i', null, String(i + 1)), h('b', null, e.name), e.stamp ? h('span', { class: 'stamp' }, e.stamp) : null);
-      const x = LEFT + (i % nameCols) * (nameW + 10), y = TOP + Math.floor(i / nameCols) * (nameH + 8);
+        h('b', null, e.name), e.stamp ? h('span', { class: 'stamp' }, e.stamp) : null);
+      const x = LEFT + (across > 1 ? Math.floor(i / nameRows) * step : (width - nameW) / 2), y = bandY + (i % nameRows) * (nameH + 8);
       box(el, x, y, nameW, nameH);
       stage.append(el);
-      chipAt.set(id, { el, x, y, hue, n: i + 1, cards: [] });
+      chipAt.set(id, { x, y, hue });
     });
 
-    const top = TOP + bandH + (bandH ? 18 : 6);
-    const space = BOTTOM - top;
-    const gap = finds.length > 60 ? 9 : 12;
-    let best = null;
-    for (let cols = 5; cols <= 18; cols++) {
-      const rows = Math.ceil(finds.length / cols);
-      const w = (width - gap * (cols - 1)) / cols, hgt = Math.min(250, (space - gap * (rows - 1)) / rows);
-      const score = Math.min(w / 1.3, hgt);
-      if (hgt > 40 && (!best || score > best.score)) best = { cols, w, hgt: Math.floor(hgt), score };
-    }
-    const { cols, w: cw, hgt: ch } = best;
+    // column by column, top to bottom, so that left to right follows the names
+    const perCol = Math.ceil(cards.length / cols);
     const hot = finds.filter(f => f.batch === last).length <= 3;
-    const placed = finds.map((f, i) => {
-      const x = LEFT + (i % cols) * (cw + gap), y = top + Math.floor(i / cols) * (ch + gap);
-      const marks = f.e.filter(id => chipAt.has(id));
+    const wires = s_('svg', { class: 'pins', width: 1920, height: 1080 });
+    const placed = cards.map((f, i) => {
+      const col = Math.floor(i / perCol), r = i % perCol;
+      const low = r >= topRows;
+      const x = LEFT + col * (cw + gap), y = low ? lowY + (r - topRows) * (ch + gap) : TOP + 4 + r * (ch + gap);
       const el = h('div', { class: `card wall ${f.kind}${f.img ? ' photo' : ''}`, 'data-key': f.key },
         f.img ? h('div', { class: 'pic' }, h('img', { src: f.img, alt: '' })) : null,
         h('div', { class: 'lab' }, f.t),
-        !f.img && f.x ? h('div', { class: 'x' }, f.x) : null,
-        marks.length ? h('div', { class: 'marks' }, marks.map(id => h('i', { style: `--hue:${chipAt.get(id).hue}` }, String(chipAt.get(id).n)))) : null);
+        !f.img && f.x ? h('div', { class: 'x' }, f.x) : null);
       box(el, x, y, cw, ch);
       const newest = hot && f.batch === last;
       if (newest) el.classList.add('new');
       if (fresh(f.key)) el.classList.add('pop');
       stage.append(el);
-      marks.forEach(id => chipAt.get(id).cards.push({ el, x: x + cw / 2, y: y + 8 }));
-      return { f, el, x, y, newest };
+      return { f, el, x, y, low, newest };
     });
     placed.forEach(p => fitWall(p.el, ch));
-    const b = placed.find(p => p.newest);
-    if (b) stage.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(b.x + cw - 80, 1810), b.y - 14));
-    const layer = s_('svg', { class: 'pins', width: 1920, height: 1080 });
-    stage.append(layer);
-    spot = { layer, cards: placed.map(p => p.el), names: [...chipAt.values()].filter(c => c.cards.length), at: -1 };
+    // the newest threads go last, on top of the others
+    for (const p of placed.slice().sort((a, b) => a.newest - b.newest)) {
+      const ids = p.f.e.filter(id => chipAt.has(id));
+      ids.forEach((id, k) => {
+        const c = chipAt.get(id);
+        const from = [Math.round(p.x + cw / 2 + (k - (ids.length - 1) / 2) * 16), p.low ? p.y + 4 : p.y + ch - 4];
+        const to = [Math.round(c.x + nameW / 2 + (p.x + cw / 2 - c.x - nameW / 2) / 12), p.low ? c.y + nameH - 3 : c.y + 3];
+        const color = p.newest ? '#f2c24e' : c.hue;
+        s_('path', { d: `M${from} Q${(from[0] + to[0]) / 2},${(from[1] + to[1]) / 2 + 14} ${to}`, stroke: color,
+          'stroke-width': p.newest ? 5 : finds.length > 60 ? 2 : 2.5, opacity: p.newest ? 0.9 : 0.65, fill: 'none' }, wires);
+        for (const [cx, cy] of [from, to]) s_('circle', { cx, cy, r: 5, fill: color, stroke: '#0008', 'stroke-width': 1.5 }, wires);
+      });
+    }
+    const n = placed.find(p => p.newest);
+    if (n) stage.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(n.x + cw - 80, 1810), n.y - 14));
+    stage.append(wires);
   }
   // the biggest type that fits: the title first, then as many lines of the excerpt as there is room for
   function fitWall(el, hgt) {
-    const lab = el.querySelector('.lab'), x = el.querySelector('.x'), marks = el.querySelector('.marks');
-    const free = hgt - 14 - (marks ? 26 : 0);
+    const lab = el.querySelector('.lab'), x = el.querySelector('.x');
+    const free = hgt - 16;
     let size = hgt >= 180 ? 23 : hgt >= 130 ? 20 : hgt >= 100 ? 18 : 16;
     const lines = el.classList.contains('photo') ? (hgt < 140 ? 1 : 2) : x && hgt >= 130 ? 3 : 5;
     lab.style.webkitLineClamp = Math.max(1, Math.min(lines, Math.floor(free / (size * 1.15))));
@@ -522,26 +556,6 @@
     x.style.fontSize = xs + 'px';
     x.style.webkitLineClamp = room;
   }
-  // every other step is a rest with everything bright
-  function rotate() {
-    if (!spot || !spot.layer.isConnected || !spot.names.length) return;
-    spot.layer.replaceChildren();
-    spot.cards.forEach(el => { el.classList.remove('dim', 'lit'); el.style.removeProperty('--hue'); });
-    spot.names.forEach(n => n.el.classList.remove('lit'));
-    spot.at = (spot.at + 1) % (spot.names.length * 2);
-    if (spot.at % 2 === 0) return;
-    const n = spot.names[(spot.at - 1) / 2];
-    const mine = new Set(n.cards.map(c => c.el));
-    spot.cards.forEach(el => el.classList.add(mine.has(el) ? 'lit' : 'dim'));
-    mine.forEach(el => el.style.setProperty('--hue', n.hue));
-    n.el.classList.add('lit');
-    const from = [n.x + n.el.offsetWidth / 2, n.y + n.el.offsetHeight - 4];
-    for (const c of n.cards) {
-      s_('path', { d: `M${from} Q${(from[0] + c.x) / 2},${(from[1] + c.y) / 2 + 18} ${c.x},${c.y}`, stroke: n.hue, 'stroke-width': 4, fill: 'none', opacity: 0.85 }, spot.layer);
-      s_('circle', { cx: c.x, cy: c.y, r: 6, fill: n.hue, stroke: '#fff', 'stroke-width': 2 }, spot.layer);
-    }
-  }
-  setInterval(rotate, 6000);
 
   function render() {
     if (!room) return renderJoin();
