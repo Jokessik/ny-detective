@@ -167,6 +167,24 @@
     return (hard.length ? hard.join(' ') : text).replace(/\s+/g, ' ').trim();
   }
 
+  // For a card too small for the whole of what was said: the times, numbers and names in the text, in the order
+  // they come. The same rule for every clue.
+  function mentions(text) {
+    if (typeof text !== 'string') return [];
+    const known = new Set([...ENT.values()].flatMap(e => e.name.split(/[\s«»,]+/)).filter(w => w.length > 3).map(w => w.slice(0, 4).toLowerCase()));
+    const out = [], seen = new Set();
+    const re = /\d+(?:[:.]\d+)*|(?:[Пп]олноч|[Пп]олдн|[Оо]диннадцат|[Дд]венадцат|[Дд]есят|[Дд]евят|[Вв]осем|[Вв]осьм)[а-яё]*|[А-ЯЁA-Z][а-яёa-z]+(?:-[А-ЯЁ]?[а-яё]+)*/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const w = m[0], digit = /\d/.test(w);
+      const opens = /(^|[.!?…:—\n«"]\s*)$/.test(text.slice(0, m.index));       // a capital that only starts a sentence
+      if (!digit && (w.length < 3 || (opens && !known.has(w.slice(0, 4).toLowerCase())))) continue;
+      const key = digit ? w : w.slice(0, 4).toLowerCase();
+      if (!seen.has(key)) { seen.add(key); out.push(w); }
+    }
+    return out;
+  }
+
   function fold() {
     const finds = [], notes = [], opens = [], solved = new Set(), next = new Set(), keys = new Set(), shown = new Set();
     let chapter = 1, started = false, briefed = false, players = 0, batch = 0;
@@ -174,7 +192,7 @@
       if (keys.has(key)) return;
       keys.add(key);
       const card = body.card;
-      finds.push({ key, group, kind, batch, t: card.t, x: facts(body.text) || card.x, e: card.e.filter(id => ENT.has(id)), img: (kind !== 'doc' && body.img) || null });
+      finds.push({ key, group, kind, batch, t: card.t, x: facts(body.text) || card.x, m: mentions(body.text), e: card.e.filter(id => ENT.has(id)), img: (kind !== 'doc' && body.img) || null });
     }
     function materials(n) {                               // what the phones show once chapter n begins
       if (!started || (BRIEF && !briefed) || n > NCH) return;
@@ -373,15 +391,16 @@
     const want = new Map(finds.map((f, i) => [f, mean(f.e.filter(id => pos.has(id)).map(id => pos.get(id)), 2 + i)]));   // unconnected ones last
     return { names: order, cards: finds.slice().sort((a, b) => want.get(a) - want.get(b)) };
   }
-  // columns of small slots above and below the band; a picture takes two slots, so that it can be read
+  // columns of small slots above and below the band; a picture or a very long title takes two, so that both can be read
+  const big = f => !!f.img || f.t.length > 30;
   function arrange(cards, cols, topRows, lowRows) {
     const left = cards.slice(), out = [], tall = Math.max(topRows, lowRows) > 1 ? 2 : 1;
     for (let col = 0; col < cols; col++) {
       for (const [low, rows] of [[false, topRows], [true, lowRows]]) {
         for (let row = 0; row < rows;) {
-          const i = left.findIndex(f => (f.img ? tall : 1) <= rows - row);
+          const i = left.findIndex(f => (big(f) ? tall : 1) <= rows - row);
           if (i < 0) break;
-          const f = left.splice(i, 1)[0], n = f.img ? tall : 1;
+          const f = left.splice(i, 1)[0], n = big(f) ? tall : 1;
           out.push({ f, col, row, n, low });
           row += n;
         }
@@ -400,13 +419,13 @@
 
     const gap = 14, air = finds.length > 60 ? 22 : 36;
     const space = BOTTOM - TOP - bandH - 2 * air;
-    const units = cards.length + cards.filter(f => f.img).length;
+    const units = cards.length + cards.filter(big).length;
     let best = null;
     for (let cols = 4; cols <= 16; cols++) {
       for (let rows = Math.max(2, Math.ceil(units / cols)); rows <= Math.max(2, Math.ceil(units / cols)) + 2; rows++) {
         const w = (width - gap * (cols - 1)) / cols, hgt = Math.min(430, (space - gap * (rows - 2)) / rows);
-        const score = Math.min(w / 1.7, hgt);
-        if (hgt < 58 || (best && score <= best.score)) continue;
+        const score = Math.min(w / 2.2, hgt);             // wide cards: titles stay whole
+        if (hgt < 62 || (best && score <= best.score)) continue;
         const placed = arrange(cards, cols, Math.ceil(rows / 2), Math.floor(rows / 2));
         if (placed) best = { rows, w, hgt: Math.floor(hgt), score, placed };
       }
@@ -450,7 +469,7 @@
       stage.append(el);
       return { f, el, x, y, low, newest, tall };
     });
-    placed.forEach(p => fitWall(p.el, p.tall));
+    placed.forEach(p => fitWall(p.el, p.tall, p.f.m));
     // the newest threads go last, on top of the others
     for (const p of placed.slice().sort((a, b) => a.newest - b.newest)) {
       const ids = p.f.e.filter(id => chipAt.has(id));
@@ -468,25 +487,33 @@
     if (n) stage.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(n.x + cw - 80, 1810), n.y - 14));
     stage.append(wires, heads);
   }
-  // the biggest type that fits, never under 20px: the whole title, then as much of what was said as there is room for
-  function fitWall(el, hgt) {
+  // The title is always whole. Under it, what was said if all of it fits, otherwise the times, numbers and names,
+  // as many whole ones as there is room for. Type stays at 20px or more unless a title cannot fit otherwise.
+  function fitWall(el, hgt, keys) {
     const lab = el.querySelector('.lab'), x = el.querySelector('.x'), pic = el.querySelector('.pic');
-    const free = hgt - 20;
+    const free = hgt - 14;
+    const wide = e => e.scrollWidth > e.clientWidth + 1;
+    const high = () => lab.offsetHeight > (pic ? free * 0.55 : free);
+    lab.style.webkitLineClamp = 'unset';
     let size = Math.max(20, Math.min(32, Math.floor(hgt / 7)));
     for (;; size--) {
       lab.style.fontSize = size + 'px';
-      lab.style.webkitLineClamp = 'unset';
-      if (x) { x.style.fontSize = size + 'px'; x.style.webkitLineClamp = 'unset'; }
+      if (x) x.style.fontSize = size + 'px';
       const all = lab.offsetHeight + (x ? 4 + x.scrollHeight : 0);
-      const wide = lab.scrollWidth > lab.clientWidth + 1;
-      if (size <= 20 || (!wide && all <= (pic ? free * 0.3 : free))) break;
+      if (size <= 20 || (!wide(lab) && all <= (pic ? free * 0.3 : free))) break;
     }
-    for (let s = size; s > 16 && lab.scrollWidth > lab.clientWidth + 1; s--) lab.style.fontSize = s - 1 + 'px';   // rather smaller than a word cut in two
-    if (lab.scrollWidth > lab.clientWidth + 1) lab.style.overflowWrap = 'anywhere';
-    lab.style.webkitLineClamp = Math.max(1, Math.min(pic ? 2 : 4, Math.floor(free / (size * 1.15))));
+    for (let s = size; s > 16 && (wide(lab) || high()); s--) lab.style.fontSize = s - 1 + 'px';
+    if (wide(lab)) lab.style.overflowWrap = 'anywhere';
     if (!x) return;
-    const room = Math.floor((free - lab.offsetHeight - 4) / (size * 1.2));
-    if (room < 1) x.remove(); else x.style.webkitLineClamp = room;
+    const room = free - lab.offsetHeight - 4;
+    x.style.fontSize = '20px';
+    x.style.webkitLineClamp = 'unset';
+    const fits = () => x.scrollHeight <= room && !wide(x);
+    for (let s = size; s >= 20; s--) { x.style.fontSize = s + 'px'; if (fits()) return; }
+    x.classList.add('keys');
+    const list = keys.slice();
+    for (; list.length; list.pop()) { x.textContent = list.join(' · '); if (fits()) return; }
+    x.remove();
   }
 
   function render() {
