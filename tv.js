@@ -333,10 +333,24 @@
     asked.add(m.id);
     turn(m.d);
   }
+  // The arrows, and whatever a TV browser sends for the channel and track buttons (names, or the old TV key codes).
+  const NEXT_KEYS = ['ArrowRight', 'ArrowDown', 'PageDown', 'ChannelUp', 'MediaTrackNext', 427, 34, 417, 425];
+  const PREV_KEYS = ['ArrowLeft', 'ArrowUp', 'PageUp', 'ChannelDown', 'MediaTrackPrevious', 428, 33, 412, 424];
   window.addEventListener('keydown', e => {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') turn(1);
-    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') turn(-1);
+    const has = list => list.includes(e.key) || list.includes(e.keyCode);
+    if (has(NEXT_KEYS)) { e.preventDefault(); turn(1); }
+    else if (has(PREV_KEYS)) { e.preventDefault(); turn(-1); }
+    else if (room && e.key !== 'Enter') showKey(e.keyCode);
   });
+  // a button the board does not know: show its number for a moment, so that it can be added
+  let keyTimer = null;
+  function showKey(code) {
+    let el = document.getElementById('key');
+    if (!el) { el = h('div', { id: 'key', style: 'position:absolute;left:12px;bottom:4px;z-index:20;color:#b8ad97;font-size:22px' }); document.body.append(el); }
+    el.textContent = `кнопка пульта: ${code}`;
+    clearTimeout(keyTimer);
+    keyTimer = setTimeout(() => el.remove(), 4000);
+  }
 
   function renderBoard(s) {
     current = s;
