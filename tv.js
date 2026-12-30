@@ -1,6 +1,6 @@
 'use strict';
 /* The detective board for a TV: a read-only view of one room.
-   It only subscribes: nothing is ever published, so it is not a player, takes no turn for sips and never shows in the lobby.
+   It publishes no game events (only which page it shows, for the phones' page buttons), so it is not a player, takes no turn for sips and never shows in the lobby.
    It shows only what the team has already found (trips that gave nothing are left out) and the notes the players wrote themselves; no answers, hints, endings, dead-end flags or scores.
    The obfuscation, event validation, merge order and the relevant part of fold() mirror app.js: keep them in step. */
 (function () {
@@ -85,9 +85,12 @@
     client.on('connect', () => {
       l.up = true; render();
       client.subscribe(`${topicBase}/e/#`, { qos: 1 }, err => { if (!err && l.client === client) bumpSync(); });
+      client.subscribe(`${topicBase}/tvc`);
+      announce();
     });
     client.on('message', (topic, payload) => {
       if (l.client !== client) return;
+      if (topic === `${topicBase}/tvc`) return remote(payload);
       let ev;
       try { ev = JSON.parse(payload.toString()); } catch (e) { return; }
       if (!valid(ev) || topic !== `${topicBase}/e/${ev.id}`) return;
@@ -122,7 +125,7 @@
     topicBase = `${PREFIX}/${hex8(fnv1a(C.gid + '|' + room))}${hex8(fnv1a(room + '#' + C.gid))}`;
     links = BROKERS.map(url => ({ url, client: null, up: false }));
     links.forEach(startLink);
-    seen = null; screen = ''; page = 0; latest = 0;
+    seen = null; screen = ''; page = 0; pageCount = 1; latest = 0;
     render();
   }
   function askRoom() {
@@ -314,6 +317,22 @@
     page = next;
     renderBoard(current);
   }
+  // Phones can turn the pages too (tvpager.js): the board says which page it shows, and does what a phone asks.
+  // Nothing of the game is published, so the board still is not a player.
+  function announce() {
+    if (!room) return;
+    const msg = JSON.stringify({ page, pages: pageCount });
+    for (const l of links) if (l.client && l.client.connected) l.client.publish(`${topicBase}/tv`, msg);
+  }
+  setInterval(announce, 3000);
+  const asked = new Set();                                  // the same request arrives once from each broker
+  function remote(payload) {
+    let m;
+    try { m = JSON.parse(payload.toString()); } catch (e) { return; }
+    if (!m || typeof m.id !== 'string' || (m.d !== 1 && m.d !== -1) || asked.has(m.id)) return;
+    asked.add(m.id);
+    turn(m.d);
+  }
   window.addEventListener('keydown', e => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') turn(1);
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') turn(-1);
@@ -351,6 +370,7 @@
       h('button', { class: page < pageCount - 1 ? '' : 'none', onclick: () => turn(1) }, 'старее ▶'),
       h('i', null, 'листайте стрелками пульта'));
     if (side) renderNotes(s.notes, fresh);
+    announce();
   }
 
   const HUES = ['#e0453d', '#3d8fd6', '#4caf50', '#b05fc8', '#e07b16', '#12a3a4', '#d14783', '#8183e8', '#b98a63', '#8aa80c'];
