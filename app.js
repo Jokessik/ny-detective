@@ -139,7 +139,7 @@
         // every address is visited or phoned once; a second phone doing it at the same moment changes nothing
         if (s.opens.some(p => p.loc === loc)) continue;
         const o = { ev: e, loc, mode: e.mode, ver: e.ver, body: content(loc, e.mode, e.ver), drinker: null };
-        o.empty = !!o.body.dead;
+        o.empty = !!o.body.dead && !o.body.free;
         if (o.empty && s.players.length) {
           // random, but the same on every phone: it depends only on the room and the address
           o.drinker = s.players[fnv1a(`${room}|${loc.id}`) % s.players.length];
@@ -1072,6 +1072,8 @@
       o.body.img ? picture(o.body.img, o.loc.name) : null,
       art(o.body.face, 'face'),
       paras(o.body.text),
+      // the joke round: five addresses that lead to one another, a last word once all are seen
+      o.body.free && S.opens.filter(x => x.body.free).length >= 5 ? h('p', { class: 'muted' }, 'Обход пройден: все пятеро. Диагноз бригаде: упрямы, любопытны, к Новому году годны. Глотков за это не положено.') : null,
       o.drinker ? h('p', { class: 'drinker' }, `Тупик. Глоток: ${nameOf(o.drinker)}`) : null);
   }
   function go(loc, mode) {
@@ -1174,7 +1176,7 @@
       const isOpen = ui.expanded.has(id) || !long || !!q;
       const li = h('li', { class: 'note' + (o.body.dead ? ' dead' : '') + (isOpen ? '' : ' clip'), 'data-ev': id },
         h('button', { class: 'note-head', onclick: () => openPlace(o.loc.id, id) },
-          h('b', null, o.loc.name), h('small', null, `${o.mode === 'visit' ? 'Поездка' : 'Звонок'} · ${nameOf(o.ev.by)}${o.body.dead ? ' · тупик' : ''}`)),
+          h('b', null, o.loc.name), h('small', null, `${o.mode === 'visit' ? 'Поездка' : 'Звонок'} · ${nameOf(o.ev.by)}${o.body.dead && !o.body.free ? ' · тупик' : ''}`)),
         h('div', { class: 'note-body' }, o.body.img ? picture(o.body.img, o.loc.name) : null, paras(o.body.text)),
         long && !q ? h('button', { class: 'more' }, isOpen ? 'Свернуть' : 'Читать полностью') : null);
       li.querySelector('.more')?.addEventListener('click', () => {
