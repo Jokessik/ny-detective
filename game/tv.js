@@ -122,7 +122,7 @@
     topicBase = `${PREFIX}/${hex8(fnv1a(C.gid + '|' + room))}${hex8(fnv1a(room + '#' + C.gid))}`;
     links = BROKERS.map(url => ({ url, client: null, up: false }));
     links.forEach(startLink);
-    seen = null; screen = '';
+    seen = null; screen = ''; page = 0; latest = 0;
     render();
   }
   function askRoom() {
@@ -146,38 +146,6 @@
     return { text, card: loc.fill[mode], dead: true };
   };
 
-  // Speech first (quoted, or a line starting with a dash; questions are the detectives', so they are left out),
-  // else the sentences with a number or a name from the board, else the whole text. Scene-setting drops out by itself.
-  function facts(text) {
-    if (typeof text !== 'string') return '';
-    const said = [];
-    let depth = 0, from = 0;
-    for (let i = 0; i < text.length; i++) {
-      if (text[i] === '«') { if (!depth++) from = i; }
-      else if (text[i] === '»' && depth && !--depth) {
-        const q = text.slice(from, i + 1);
-        if (q.split(/\s+/).length >= 3) said.push(q);        // a shorter one is a name, not speech
-      }
-    }
-    for (const line of text.split('\n')) if (/^\s*—/.test(line) && !line.includes('«')) said.push(line.trim());
-    const answers = said.filter(q => !/\?»?$/.test(q));
-    if (answers.length) return answers.join(' ');
-    const names = [...ENT.values()].flatMap(e => e.name.split(' ')).filter(w => w.length > 3).map(w => w.slice(0, -1).toLowerCase());
-    const hard = (text.match(/[^.!?\n]+[.!?]*/g) || []).filter(t => /\d/.test(t) || names.some(n => t.toLowerCase().includes(n)));
-    return (hard.length ? hard.join(' ') : text).replace(/\s+/g, ' ').trim();
-  }
-
-  // For a card too small for the whole of what was said: the names from the case's own list that the clue mentions,
-  // then its times and numbers. Words the title already has are left out. The same rule for every clue.
-  function mentions(text, ids, title) {
-    const stems = v => (v.toLowerCase().match(/[а-яёa-z]{3,}|\d+(?:[:.,]\d+)*/g) || []).map(w => /\d/.test(w) ? w : w.slice(0, Math.max(3, Math.min(5, w.length - 1))));
-    const had = stems(title);
-    const repeats = v => stems(v).some(a => had.some(b => a === b || (!/\d/.test(a) && (a.startsWith(b) || b.startsWith(a)))));
-    const names = ids.map(id => ENT.get(id).name).filter(n => !repeats(n));
-    const numbers = typeof text === 'string' ? text.match(/\d+(?:[:.,\-–]\d+)*|(?:[Пп]олноч|[Пп]олдн|[Оо]диннадцат|[Дд]венадцат|[Дд]есят|[Дд]евят|[Вв]осем|[Вв]осьм)[а-яё]*/g) || [] : [];
-    return [...new Set([...names, ...numbers.filter(n => !repeats(n))])];
-  }
-
   function fold() {
     const finds = [], notes = [], opens = [], solved = new Set(), next = new Set(), keys = new Set(), shown = new Set();
     let chapter = 1, started = false, briefed = false, players = 0, batch = 0;
@@ -185,7 +153,8 @@
       if (keys.has(key)) return;
       keys.add(key);
       const card = body.card;
-      finds.push({ key, group, kind, batch, t: card.t, x: facts(body.text) || card.x, m: mentions(body.text, card.e.filter(id => ENT.has(id)), card.t), e: card.e.filter(id => ENT.has(id)), img: (kind !== 'doc' && body.img) || null });
+      const whole = typeof body.text === 'string' ? body.text.replace(/\s+/g, ' ').trim() : '';
+      finds.push({ key, group, kind, batch, t: card.t, x: whole || card.x || '', e: card.e.filter(id => ENT.has(id)), img: (kind !== 'doc' && body.img) || null });
     }
     function materials(n) {                               // what the phones show once chapter n begins
       if (!started || (BRIEF && !briefed) || n > NCH) return;
@@ -336,108 +305,139 @@
     more.textContent = hidden ? `Ещё ${hidden} — в телефонах, «Блокнот»` : '';
   }
 
+  /* Every clue is shown with its whole text. If all of them fit on one screen they are all on it; otherwise the board
+     has pages, newest first, turned with the arrows of the remote. Nothing ever turns on its own. */
+  let page = 0, pageCount = 1, latest = 0, current = null;
+  function turn(d) {
+    const next = Math.max(0, Math.min(pageCount - 1, page + d));
+    if (next === page || !current) return;
+    page = next;
+    renderBoard(current);
+  }
+  window.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') turn(1);
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') turn(-1);
+  });
+
   function renderBoard(s) {
+    current = s;
     const finds = s.finds;
     const up = links.filter(l => l.up).length;
-    const sig = 'board|' + [s.chapter, s.over, up > 0, finds.map(f => f.key).join(), s.notes.map(n => `${n.id}:${n.lc}`).join()].join('|');
+    const last = finds.reduce((m, f) => Math.max(m, f.batch), 0);
+    if (last > latest) { latest = last; page = 0; }          // something new was found: back to the first page
+    const sig = 'board|' + [page, s.chapter, s.over, up > 0, finds.map(f => f.key).join(), s.notes.map(n => `${n.id}:${n.lc}`).join()].join('|');
     if (screen === sig) return;
     screen = sig;
-    const last = finds.reduce((m, f) => Math.max(m, f.batch), 0);
     const first = seen === null;
     if (first) seen = new Set();
     const fresh = key => { const is = !first && !seen.has(key); seen.add(key); return is ? ' pop' : ''; };
 
     // a case in one piece says nothing about chapters
     const where = s.over ? 'дело закрыто' : NCH < 2 ? '' : s.chapter === FINAL ? 'финал' : `глава ${s.chapter}`;
+    const pager = h('div', { class: 'pager' });
     stage.replaceChildren(h('header', null,
       h('h1', null, META.title + ' ', where ? h('em', null, '· ' + where) : null),
+      pager,
       h('div', { class: 'meta' },
-        h('span', null, 'Улик на доске: ', h('b', { id: 'count' }, String(finds.length))),
+        h('span', null, 'Улик: ', h('b', { id: 'count' }, String(finds.length))),
         h('button', { onclick: askRoom, title: 'Другая комната' }, room),
         h('i', { class: 'dot' + (up ? '' : ' off'), title: up ? 'на связи' : 'нет связи' }))));
 
     const side = s.notes.length ? SIDE + SIDE_GAP : 0;
-    const width = WIDTH - side;
-    const chipCols = side ? 8 : CHIP_COLS;
-    const centreOut = side ? [3, 4, 2, 5, 1, 6, 0, 7] : CENTRE_OUT;
-    const chipW = (width - CHIP_GAP * (chipCols - 1)) / chipCols;
-
-    renderWall(finds, last, width, fresh);
+    renderWall(finds, last, WIDTH - side, fresh);
+    if (pageCount > 1) pager.append(
+      h('button', { class: page ? '' : 'none', onclick: () => turn(-1) }, '◀ новее'),
+      h('span', null, `Страница ${page + 1} из ${pageCount}`),
+      h('button', { class: page < pageCount - 1 ? '' : 'none', onclick: () => turn(1) }, 'старее ▶'),
+      h('i', null, 'листайте стрелками пульта'));
     if (side) renderNotes(s.notes, fresh);
   }
 
-  /* many clues: names in a band across the middle, clues above and below, every thread on show and nothing moving on its own.
-     A clue stands as near as possible to the names it mentions, so that its threads stay short. */
   const HUES = ['#e0453d', '#3d8fd6', '#4caf50', '#b05fc8', '#e07b16', '#12a3a4', '#d14783', '#8183e8', '#b98a63', '#8aa80c'];
-  // order both lists so that what is connected stands close together
-  function untangle(finds, names) {
-    let order = names.slice();
-    const at = () => new Map(order.map((id, i) => [id, i / Math.max(1, order.length - 1)]));
-    const mean = (v, or) => v.length ? v.reduce((a, b) => a + b, 0) / v.length : or;
-    for (let pass = 0; pass < 6; pass++) {
-      const pos = at();
-      const cardAt = finds.map(f => mean(f.e.filter(id => pos.has(id)).map(id => pos.get(id)), null));
-      const near = new Map(order.map(id => [id, mean(finds.flatMap((f, i) => f.e.includes(id) ? [cardAt[i]] : []), pos.get(id))]));
-      order = order.slice().sort((a, b) => near.get(a) - near.get(b) || pos.get(a) - pos.get(b));
-    }
-    const pos = at();
-    const want = new Map(finds.map((f, i) => [f, mean(f.e.filter(id => pos.has(id)).map(id => pos.get(id)), 2 + i)]));   // unconnected ones last
-    return { names: order, cards: finds.slice().sort((a, b) => want.get(a) - want.get(b)) };
+  const GUT = 14, ROW = 18;
+  function cardEl(f) {
+    return h('div', { class: `card wall ${f.kind}`, 'data-key': f.key },
+      h('div', { class: 'lab' }, f.t),
+      f.img ? h('div', { class: 'pic' }, h('img', { src: f.img, alt: '' })) : null,
+      f.x ? h('div', { class: 'x' }, f.x) : null);
   }
-  // columns of small slots above and below the band; a picture or a very long title takes two, so that both can be read
-  const roomy = f => !!f.img || f.t.length > 23;          // while there is space
-  const crowded = f => f.t.length > 30;                   // when there is not: pictures give way to whole titles
-  function arrange(cards, cols, topRows, lowRows, big) {
-    const left = cards.slice(), out = [], tall = Math.max(topRows, lowRows) > 1 ? 2 : 1;
-    for (let col = 0; col < cols; col++) {
-      for (const [low, rows] of [[false, topRows], [true, lowRows]]) {
-        for (let row = 0; row < rows;) {
-          const i = left.findIndex(f => (big(f) ? tall : 1) <= rows - row);
-          if (i < 0) break;
-          const f = left.splice(i, 1)[0], n = big(f) ? tall : 1;
-          out.push({ f, col, row, n, low });
-          row += n;
+  // Put cards, in the given order, into columns; what does not fit below starts the next page. Long texts are two columns wide.
+  function pack(finds, width, zone, cols, size, cache) {
+    const cw = (width - GUT * (cols - 1)) / cols;
+    const probe = h('div', { class: 'probe', style: `font-size:${size}px` });
+    stage.append(probe);
+    const items = finds.map(f => {
+      let span = 1;
+      const measure = () => {
+        const w = Math.floor(span * cw + (span - 1) * GUT), key = `${f.key}|${w}|${size}`;
+        if (!cache.has(key)) {
+          const el = cardEl(f);
+          el.style.width = w + 'px';
+          probe.append(el);
+          cache.set(key, el.offsetHeight);
+          el.remove();
         }
+        return { f, span, w, hgt: cache.get(key) };
+      };
+      let m = measure();
+      while (m.hgt > zone * 0.66 && span < 3) { span++; m = measure(); }   // a very long text goes wider, not off the screen
+      return m;
+    });
+    probe.remove();
+    const pages = [];
+    let used = null, list = null;
+    const fresh = () => { used = Array(cols).fill(0); list = []; pages.push(list); };
+    const spot = it => {
+      let best = null;
+      for (let c = 0; c + it.span <= cols; c++) {
+        const y = Math.max(...used.slice(c, c + it.span));
+        if (y + it.hgt <= zone && (!best || y < best.y)) best = { c, y };
+      }
+      return best;
+    };
+    // newest first; when the next one no longer fits, a shortly older and smaller one may fill the gap
+    const left = items.slice();
+    while (left.length) {
+      fresh();
+      for (let i = 0; i < left.length && i < 8;) {
+        const at = spot(left[i]) || (list.length ? null : { c: 0, y: 0 });
+        if (!at) { i++; continue; }
+        const it = left.splice(i, 1)[0];
+        list.push({ ...it, x: at.c * (cw + GUT), y: at.y });
+        for (let c = at.c; c < at.c + it.span; c++) used[c] = at.y + it.hgt + ROW;
       }
     }
-    return left.length ? null : out;
+    if (!pages.length) fresh();
+    return { pages, size };
   }
   function renderWall(finds, last, width, fresh) {
     const nameCols = width > 1600 ? 10 : 8;
-    const found = chipsFor(finds, nameCols);
-    const { names, cards } = untangle(finds, found);
+    const names = chipsFor(finds, nameCols);
     const nameRows = Math.max(1, Math.ceil(names.length / nameCols));
     const across = Math.ceil(names.length / nameRows);
-    const nameW = Math.min(230, (width - 10 * (across - 1)) / Math.max(1, across)), nameH = 48;
+    const nameW = Math.min(230, (width - 10 * (across - 1)) / Math.max(1, across)), nameH = 46;
     const bandH = names.length ? nameRows * (nameH + 8) - 8 : 0;
+    const top = TOP + (bandH ? bandH + 30 : 6), zone = BOTTOM - top;
 
-    const gap = finds.length > 60 ? 9 : 14, air = finds.length > 60 ? 12 : 36;
-    const space = BOTTOM - TOP - bandH - 2 * air;
-    let best = null, big = roomy;
-    for (const [rule, least] of [[roomy, 76], [crowded, 76], [crowded, 58]]) {
-      big = rule;
-      const units = cards.length + cards.filter(big).length;
-      for (let cols = 4; cols <= 16; cols++) {
-        for (let rows = Math.max(2, Math.ceil(units / cols)); rows <= Math.max(2, Math.ceil(units / cols)) + 2; rows++) {
-          const w = (width - gap * (cols - 1)) / cols, hgt = Math.min(430, (space - gap * (rows - 2)) / rows);
-          const score = Math.min(w / 2.2, hgt);             // wide cards: titles stay whole
-          if (hgt < least || (best && score <= best.score)) continue;
-          const placed = arrange(cards, cols, Math.ceil(rows / 2), Math.floor(rows / 2), big);
-          if (placed) best = { rows, w, hgt: Math.floor(hgt), score, placed };
+    const cards = finds.slice().reverse();                  // newest first
+    const cache = new Map(), colsFor = width > 1600 ? [6, 5, 7, 8] : [5, 4, 6];
+    let plan = null;
+    // one screen for everything, in the largest type that allows it
+    if (finds.reduce((n, f) => n + f.x.length, 0) < 9000) {
+      for (const size of [28, 25, 23, 21, 20, 19, 18, 17]) {
+        for (const cols of colsFor) {
+          const p = pack(cards, width, zone, cols, size, cache);
+          if (p.pages.length === 1) { plan = p; break; }
         }
+        if (plan) break;
       }
-      if (best) break;
     }
-    if (!best) {                                            // far more than an evening can find: thinner cards
-      const rows = Math.ceil((cards.length + cards.filter(big).length) / 16) + 2;
-      const hgt = Math.floor((space - gap * (rows - 2)) / rows);
-      best = { rows, w: (width - gap * 15) / 16, hgt, placed: arrange(cards, 16, Math.ceil(rows / 2), Math.floor(rows / 2), big) || [] };
+    if (!plan) for (const cols of colsFor.slice(0, 3)) {
+      const p = pack(cards, width, zone, cols, 20, cache);
+      if (!plan || p.pages.length < plan.pages.length) plan = p;
     }
-    const { rows, w: cw, hgt: ch } = best;
-    const topRows = Math.ceil(rows / 2), lowRows = rows - topRows;
-    const topEnd = TOP + 4 + topRows * (ch + gap) - gap;
-    const lowY = BOTTOM - (lowRows * (ch + gap) - gap);
-    const bandY = Math.round((topEnd + lowY - bandH) / 2);
+    pageCount = plan.pages.length;
+    page = Math.min(page, pageCount - 1);
 
     const chipAt = new Map();
     const step = (width - nameW) / Math.max(1, across - 1);
@@ -445,7 +445,7 @@
       const e = ENT.get(id), hue = HUES[i % HUES.length];
       const el = h('div', { class: `tag ${e.kind}${fresh('chip-' + id)}`, 'data-ent': id, style: `--hue:${hue}` },
         h('b', null, e.name), e.stamp ? h('span', { class: 'stamp' }, e.stamp) : null);
-      const x = LEFT + (across > 1 ? Math.floor(i / nameRows) * step : (width - nameW) / 2), y = bandY + (i % nameRows) * (nameH + 8);
+      const x = LEFT + (across > 1 ? Math.floor(i / nameRows) * step : (width - nameW) / 2), y = TOP + (i % nameRows) * (nameH + 8);
       box(el, x, y, nameW, nameH);
       stage.append(el);
       chipAt.set(id, { x, y, hue });
@@ -454,65 +454,32 @@
     const hot = finds.filter(f => f.batch === last).length <= 3;
     const wires = s_('svg', { class: 'wires', width: 1920, height: 1080 });   // under the cards: no thread ever crosses a text
     const heads = s_('svg', { class: 'pins', width: 1920, height: 1080 });    // the pins stay on top, in the colour of the name
-    const placed = best.placed.map(({ f, col, row, n, low }) => {
-      const x = LEFT + col * (cw + gap), y = (low ? lowY : TOP + 4) + row * (ch + gap), tall = n * ch + (n - 1) * gap;
-      const img = n > 1 || big(f) ? f.img : null;
-      const el = h('div', { class: `card wall ${f.kind}${img ? ' photo' : ''}${low ? ' lower' : ' upper'}`, 'data-key': f.key },
-        img ? h('div', { class: 'pic' }, h('img', { src: img, alt: '' })) : null,
-        h('div', { class: 'lab' }, f.t),
-        !img && f.x ? h('div', { class: 'x' }, f.x) : null);
-      box(el, x, y, cw, tall);
-      const newest = hot && f.batch === last;
+    const placed = plan.pages[page].map(it => {
+      const x = LEFT + it.x, y = top + it.y;
+      const el = cardEl(it.f);
+      el.style.fontSize = plan.size + 'px';
+      box(el, x, y, it.w);
+      const newest = hot && it.f.batch === last;
       if (newest) el.classList.add('new');
-      if (fresh(f.key)) el.classList.add('pop');
+      if (fresh(it.f.key)) el.classList.add('pop');
       stage.append(el);
-      return { f, el, x, y, low, newest, tall };
+      return { f: it.f, x, y, w: it.w, newest };
     });
-    placed.forEach(p => fitWall(p.el, p.tall, p.f.m));
-    // the newest threads go last, on top of the others
     for (const p of placed.slice().sort((a, b) => a.newest - b.newest)) {
       const ids = p.f.e.filter(id => chipAt.has(id));
       ids.forEach((id, k) => {
         const c = chipAt.get(id);
-        const from = [Math.round(p.x + cw / 2 + (k - (ids.length - 1) / 2) * 16), p.low ? p.y + 1 : p.y + p.tall - 1];
-        const to = [Math.round(c.x + nameW / 2 + (p.x + cw / 2 - c.x - nameW / 2) / 12), p.low ? c.y + nameH - 3 : c.y + 3];
+        const from = [Math.round(p.x + p.w / 2 + (k - (ids.length - 1) / 2) * 16), p.y + 1];
+        const to = [Math.round(c.x + nameW / 2 + (p.x + p.w / 2 - c.x - nameW / 2) / 12), c.y + nameH - 3];
         const color = p.newest ? '#f2c24e' : c.hue;
         s_('path', { d: `M${from} Q${(from[0] + to[0]) / 2},${(from[1] + to[1]) / 2 + 14} ${to}`, stroke: color,
-          'stroke-width': p.newest ? 5 : finds.length > 60 ? 2 : 2.5, opacity: p.newest ? 0.9 : 0.75, fill: 'none' }, wires);
+          'stroke-width': p.newest ? 5 : 2, opacity: p.newest ? 0.9 : 0.65, fill: 'none' }, wires);
         s_('circle', { cx: from[0], cy: from[1], r: 5, fill: color, stroke: '#0008', 'stroke-width': 1.5 }, heads);
       });
     }
     const n = placed.find(p => p.newest);
-    if (n) stage.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(n.x + cw - 80, 1810), n.y - 14));
+    if (n) stage.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(n.x + n.w - 80, 1810), n.y - 14));
     stage.append(wires, heads);
-  }
-  // The title is always whole. Under it, what was said if all of it fits, otherwise the times, numbers and names,
-  // as many whole ones as there is room for. Type stays at 20px or more unless a title cannot fit otherwise.
-  function fitWall(el, hgt, keys) {
-    const lab = el.querySelector('.lab'), x = el.querySelector('.x'), pic = el.querySelector('.pic');
-    const free = hgt - 20;                 // clear of the edges, where the pins are
-    const wide = e => e.scrollWidth > e.clientWidth + 1;
-    const high = () => lab.offsetHeight > (pic ? free * 0.55 : free);
-    lab.style.webkitLineClamp = 'unset';
-    let size = Math.max(20, Math.min(32, Math.floor(hgt / 7)));
-    for (;; size--) {
-      lab.style.fontSize = size + 'px';
-      if (x) x.style.fontSize = size + 'px';
-      const all = lab.offsetHeight + (x ? 4 + x.scrollHeight : 0);
-      if (size <= 20 || (!wide(lab) && all <= (pic ? free * 0.3 : free))) break;
-    }
-    for (let s = size; s > 14 && (wide(lab) || high()); s--) lab.style.fontSize = s - 1 + 'px';
-    if (wide(lab)) lab.style.overflowWrap = 'anywhere';
-    if (!x) return;
-    const room = free - lab.offsetHeight - 4;
-    x.style.fontSize = '20px';
-    x.style.webkitLineClamp = 'unset';
-    const fits = () => x.scrollHeight <= room && !wide(x);
-    for (let s = size; s >= 20; s--) { x.style.fontSize = s + 'px'; if (fits()) return; }
-    x.classList.add('keys');
-    const list = keys.slice();
-    for (; list.length; list.pop()) { x.textContent = list.join(' · '); if (fits()) return; }
-    x.remove();
   }
 
   function render() {
