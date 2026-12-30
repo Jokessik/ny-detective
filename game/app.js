@@ -80,6 +80,22 @@
   const maxLc = () => { let m = 0; for (const e of events.values()) if (e.lc > m) m = e.lc; return m; };
 
   const questionsOf = () => C.final.questions.map(q => open_(q.b));
+  const maxLen = q => (q.long ? 4000 : 1200);
+  // per question, per scoring element. An element marked "anywhere" counts when any one answer of the sheet
+  // says it; answers are matched one by one, never glued together.
+  function scoreSheet(texts) {
+    const qs = questionsOf(), all = qs.flatMap(q => q.elements.filter(e => e.anywhere));
+    const found = new Set();
+    for (const t of new Set(texts)) {
+      const left = all.filter(e => !found.has(e));
+      if (t && left.length) window.Match.score(t, left).forEach((ok, n) => { if (ok) found.add(left[n]); });
+    }
+    return qs.map((q, i) => {
+      const own = window.Match.score(texts[i] || '', q.elements.filter(e => !e.anywhere));
+      let n = 0;
+      return q.elements.map(e => (e.anywhere ? found.has(e) : own[n++]));
+    });
+  }
   // a pool of single-step nudges; the game picks one itself, never about something already opened
   const HINTS = open_(CASE1.hints);
   const HINT = new Map(HINTS.map(x => [x.id, x]));
@@ -91,7 +107,7 @@
     const ready = x => (x.after || []).every(id => open.has(id));
     // what the team has already written down correctly on the sheet counts as understood
     const qs = questionsOf();
-    const hits = qs.map((q, i) => window.Match.score(draftText('f', i), q.elements));
+    const hits = scoreSheet(qs.map((q, i) => draftText('f', i)));
     const known = x => (x.e || []).length > 0 && x.e.every(r => { const [i, k] = r.split('.'); return hits[i] && hits[i][k]; });
     const left = HINTS.filter(x => !taken.has(x.id) && !known(x));
     // first the next step the team has a lead to, then any unopened step, then what to compare
@@ -102,7 +118,7 @@
   const checked = new Map();
   function check(key, ans) {
     const sig = key + JSON.stringify(ans);
-    if (!checked.has(sig)) checked.set(sig, questionsOf().map((q, i) => window.Match.score(ans[i] || '', q.elements)));
+    if (!checked.has(sig)) checked.set(sig, scoreSheet(questionsOf().map((q, i) => ans[i] || '')));
     return checked.get(sig);
   }
 
@@ -415,7 +431,7 @@
   }
 
   /* ---------- screens ---------- */
-  const ui = { screen: '', tab: 'case', unread: 0, caseSig: '', q: '', cat: '', district: '', logQ: '', openDetails: new Set(), expanded: new Set(), lookup: {} };
+  const ui = { screen: '', tab: 'case', unread: 0, caseSig: '', q: '', cat: '', district: '', logQ: '', openDetails: new Set(), expanded: new Set(), lookup: {}, details: false };
 
   function refresh() {
     const want = !room || !S.names.has(myId) ? 'welcome' : !S.started ? 'lobby' : BRIEF && !S.briefed ? 'briefing' : 'game';
@@ -683,9 +699,16 @@
   function newspaper() {
     if (!CASE1.paper) return null;
     const p = open_(CASE1.paper);
+    const pages = [[]];
+    for (const it of p.items) it.k === 'page' ? pages.push([]) : pages[pages.length - 1].push(it);
+    const item = it => it.k === 'rub' ? h('div', { class: 'rub' }, it.h)
+      : h('div', { class: 'item' + (it.k ? ' ' + it.k : '') }, it.h ? h('h5', null, it.h) : null, art(it.art, 'news'), paras(it.t));
     return details('paper', `Газета «${p.name}», ${p.date}`, h('div', { class: 'gazette' },
       h('div', { class: 'masthead' }, h('b', null, p.name), h('span', null, p.date)),
-      h('div', { class: 'columns' }, p.items.map(it => h('div', { class: 'item' + (it.k ? ' ' + it.k : '') }, it.h ? h('h5', null, it.h) : null, art(it.art, 'news'), paras(it.t))))));
+      pages.map((items, n) => [
+        n ? h('div', { class: 'runhead' }, `${p.name} · стр. ${n + 1}`) : null,
+        h('div', { class: 'columns' }, items.map(item))]),
+      p.pdf ? h('p', { class: 'print' }, h('a', { href: 'gazeta.pdf', target: '_blank' }, 'Для печати: 3 листа А4 (PDF)')) : null));
   }
   const materials = () => [newspaper(), docCards()];
 
@@ -719,7 +742,7 @@
       busy ? h('span', null, `Пишет ${nameOf(lock.by)}, подождите. `) : null,
       mine ? h('span', null, `Ваш вариант заменён: «${mine}» `,
         h('button', { type: 'button', class: 'btn ghost', disabled: busy, onclick: () => {
-          const text = [a.value.trim(), mine].filter(Boolean).join(' / ').slice(0, 1200);
+          const text = [a.value.trim(), mine].filter(Boolean).join(' / ').slice(0, a.maxLength);
           lost.delete(k); a.value = text; grow(a); saveDraft(a.dataset.key, +a.dataset.q, text); decorate(a);
         } }, 'Дописать мой вариант')) : null
     ].filter(Boolean));
@@ -733,7 +756,12 @@
     locks.set(k, { by: ev.by, until: Date.now() + LOCK_MS });
     setTimeout(() => { for (const a of app.querySelectorAll(`textarea[data-q="${ev.i}"]`)) decorate(a); }, LOCK_MS + 50);
   }
-  const grow = a => { a.style.height = 'auto'; if (a.scrollHeight) a.style.height = a.scrollHeight + 2 + 'px'; };
+  const grow = a => {
+    // collapsing a tall box for measuring would make the page jump under the finger
+    const page = document.scrollingElement, y = page.scrollTop;
+    a.style.height = 'auto'; if (a.scrollHeight) a.style.height = a.scrollHeight + 2 + 'px';
+    if (page.scrollTop !== y) page.scrollTop = y;
+  };
   function syncDrafts() {
     for (const a of app.querySelectorAll('textarea[data-q]')) {
       const key = a.dataset.key, i = +a.dataset.q, k = `${key}-${i}`, ev = S.drafts[k];
@@ -754,7 +782,7 @@
   function questionBlock() {
     const key = 'f', qs = questionsOf();
     const blocks = qs.map((q, i) => {
-      const a = h('textarea', { rows: 3, maxlength: 1200, 'data-q': i, 'data-key': key, placeholder: 'Ваш ответ своими словами…',
+      const a = h('textarea', { rows: q.long ? 10 : 3, maxlength: maxLen(q), class: q.long ? 'long' : null, 'data-q': i, 'data-key': key, placeholder: 'Ваш ответ своими словами…',
         oninput: () => { grow(a); saveDraft(key, i, a.value); }, onblur: () => flushDraft(key, i) });
       a.value = typing.get(`${key}-${i}`)?.dirty ? typing.get(`${key}-${i}`).text : draftText(key, i);
       setTimeout(() => { grow(a); decorate(a); });
@@ -766,7 +794,7 @@
       const empty = qs.filter((q, i) => !draftText(key, i).trim()).length;
       dialog('Выдвинуть обвинение?',
         (empty ? `Без ответа вопросов: ${empty}. ` : '') + 'Это единственная попытка, исправить потом нельзя. Что угадано, а что нет, узнаете после отправки. Неверно названный виновный стоит каждому по шоту.', 'Отправить',
-        () => { if (!S.solved) emit({ id: `s-${key}`, type: 'submit', ch: key, ans: qs.map((q, i) => draftText(key, i).slice(0, 1200)) }); });
+        () => { if (!S.solved) emit({ id: `s-${key}`, type: 'submit', ch: key, ans: qs.map((q, i) => draftText(key, i).slice(0, maxLen(q))) }); });
     });
     return h('div', { class: 'questions' }, h('p', { class: 'muted' }, 'Черновики общие: пишет любой, видят все. Отправляет кто-то один за всю команду.'), blocks, btn);
   }
@@ -830,6 +858,21 @@
       h('p', { class: 'muted' }, 'Вместо алкоголя подойдёт безалкогольный напиток — считается так же.')];
   }
 
+  // one sip per 10 points missed on the sheet, each to a random player, shared out evenly; capped.
+  // The long "every detail" question adds two sips at most.
+  const MISSED_PER_SIP = 10, DETAIL_SIPS = 2, MAX_SIPS = 10;
+  function sipsBlock(missed, missedDetails) {
+    const n = Math.min(MAX_SIPS, Math.floor(missed / MISSED_PER_SIP) + Math.min(DETAIL_SIPS, Math.floor(missedDetails / MISSED_PER_SIP)));
+    const order = S.players.slice().sort((a, b) => fnv1a(`${room}|sip|${a}`) - fnv1a(`${room}|sip|${b}`));
+    const count = new Map();
+    for (let k = 0; k < n; k++) count.set(order[k % order.length], (count.get(order[k % order.length]) || 0) + 1);
+    const sips = x => `${x} ${plural(x, 'глоток', 'глотка', 'глотков')}`;
+    return [h('h4', null, 'Глотки за неугаданные баллы'),
+      n ? h('ul', { id: 'sips' }, order.filter(p => count.get(p)).map(p => h('li', { 'data-player': p }, h('b', null, `${nameOf(p)}: ${sips(count.get(p))}`))))
+        : h('p', { id: 'sips' }, 'Ни одного глотка.'),
+      h('p', { class: 'muted' }, 'Примерно по глотку за каждые 10 упущенных баллов. Кому пить, выбрано случайно. Если исправить отметку ниже, счёт пересчитается.')];
+  }
+
   /* ----- «Как это можно было раскрыть»: decoded only after the accusation ----- */
   function walkButton() {
     return C.walk ? h('button', { class: 'btn ghost big', 'data-walk': true, onclick: openWalk }, 'Как это можно было раскрыть') : null;
@@ -863,26 +906,36 @@
 
   /* ----- score screen, after the accusation ----- */
   function scoreScreen() {
-    let got = 0, max = 0, shot = false;
+    let got = 0, max = 0, shot = false, missed = 0, missedDetails = 0;
     const sub = S.solved;
-    const rows = questionsOf().map((q, i) => h('div', { class: 'scoreq' },
-      h('h4', null, q.text),
-      h('p', { class: 'given' }, sub?.ans[i] || '— без ответа —'),
-      h('ul', { class: 'elements' }, q.elements.map((el, k) => {
+    const rows = questionsOf().map((q, i) => {
+      let found = 0;
+      const list = h('ul', { class: 'elements' }, q.elements.map((el, k) => {
         const auto = !!sub?.auto[i][k], mark = S.marks[`f-${i}-${k}`];
         const ok = mark === undefined ? auto : mark;
-        max += el.points; if (ok) got += el.points;
+        max += el.points; if (ok) { got += el.points; found++; } else if (el.anywhere) missedDetails += el.points; else missed += el.points;
         if (el.culprit && !ok) shot = true;
         return h('li', { class: ok ? 'ok' : 'no' }, h('button', { 'data-mark': `f-${i}-${k}`, 'aria-pressed': String(ok),
           onclick: () => put({ id: `m-f-${i}-${k}`, type: 'mark', ch: 'f', i, k, v: !ok }) },
         h('b', null, ok ? '✓' : '✗'), h('span', null, el.label, ok !== auto ? h('em', null, ' (исправлено вручную)') : null),
         h('i', null, `${ok ? el.points : 0}/${el.points}`)));
-      }))));
+      }));
+      let body = list;
+      if (q.long) {
+        body = h('details', { class: 'detlist', open: ui.details, ontoggle: e => { ui.details = e.target.open; } },
+          h('summary', null, `Найдено деталей: ${found} из ${q.elements.length}. Показать список`), list);
+      }
+      return h('div', { class: 'scoreq' },
+        h('h4', null, q.text),
+        h('p', { class: 'given' }, sub?.ans[i] || '— без ответа —'),
+        body);
+    });
     return [h('div', { class: 'total' }, h('span', null, 'Счёт команды'), h('b', { id: 'total' }, `${got} из ${max}`)),
       h('p', { class: 'muted' }, 'Проверка автоматическая. Если она вас не поняла, нажмите на строку: отметка переключится у всех.'),
       h('div', { class: 'penalty paper', id: 'penalty' }, h('h3', null, 'Расплата за ошибки'),
         h('p', { class: shot ? 'verdict' : '' }, shot ? 'Главный виновник назван неверно: каждому по шоту.' : 'Главный виновник назван верно: шота нет.'),
-        shotsBlock(shot)),
+        shotsBlock(shot),
+        sipsBlock(missed, missedDetails)),
       statsBlock(),
       rows];
   }

@@ -76,6 +76,15 @@
   // spelling as heard: unstressed vowels mixed up, doubled letters dropped
   const heard = w => w.replace(/о/g, 'а').replace(/[еэ]/g, 'и').replace(/(.)\1/g, '$1');
   const swapped = (w, alt) => { for (let i = 1; i + 1 < alt.length; i++) if (w.startsWith(alt.slice(0, i) + alt[i + 1] + alt[i] + alt.slice(i + 2))) return true; return false; };
+  // a long sheet asks the same comparisons again and again: each word is compared with each stem once
+  const memo = new Map();
+  function looseIs(w, alt) {
+    let words = memo.get(alt);
+    if (!words) memo.set(alt, words = new Map());
+    let v = words.get(w);
+    if (v === undefined) { if (words.size > 4000) words.clear(); words.set(w, v = wordIs(w, alt, true)); }
+    return v;
+  }
   // loose: only for scoring answers, where typos are forgiven more readily than in the archive search fields
   function wordIs(w, alt, loose) {
     if (alt.endsWith('$')) return w === alt.slice(0, -1);
@@ -89,10 +98,11 @@
     return false;
   }
   // "a+b": the words must follow each other (one word may stand between)
-  const parse = p => p.trim().split(/[\s+]+/).map(term => {
+  const parsed = new Map();
+  const parse = p => parsed.get(p) || parsed.set(p, p.trim().split(/[\s+]+/).map(term => {
     const subj = term.startsWith('^');
     return { subj, alts: term.slice(subj ? 1 : 0).replace(/ё/g, 'е').split('|') };
-  });
+  })).get(p);
 
   function negated(toks, i, term, own) {
     const t = toks[i];
@@ -116,7 +126,7 @@
   /* all non-negated places where the pattern matches: arrays of token indexes */
   function find(toks, pattern, ignoreNeg, max = 8, wide = false) {
     const terms = parse(pattern), strict = pattern.includes('+');
-    const cand = terms.map(term => toks.reduce((a, t, i) => (term.alts.some(x => wordIs(t.w, x, true)) ? a.concat(i) : a), []));
+    const cand = terms.map(term => toks.reduce((a, t, i) => (term.alts.some(x => looseIs(t.w, x)) ? a.concat(i) : a), []));
     const hits = [], pick = [];
     const rec = k => {
       if (hits.length > max) return;

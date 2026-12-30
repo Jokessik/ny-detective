@@ -107,12 +107,13 @@ details.doc[open] > summary::after { content: "−"; }
 .question { margin-bottom: 22px; }
 .question textarea { display: block; width: 100%; min-height: 86px; resize: none; overflow: hidden; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg2); color: var(--text); font: 16px/1.45 var(--sans); }
 .question textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.question textarea.long { min-height: 240px; }
 .who { display: block; min-height: 1.3em; color: var(--accent); font-size: .76rem; }
 .answered small { font-weight: 400; text-transform: none; letter-spacing: 0; }
 .total { position: sticky; top: -1px; z-index: 2; display: flex; justify-content: space-between; align-items: baseline; padding: 10px 14px; background: var(--bg3); border: 1px solid var(--accent); border-radius: 8px; }
 .total b { font: 700 1.5rem var(--mono); color: var(--accent); }
 .scoreq { margin-bottom: 20px; }
-.given { border-left: 3px solid var(--line); padding-left: 10px; color: var(--dim); }
+.given { border-left: 3px solid var(--line); padding-left: 10px; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
 .elements { list-style: none; padding: 0; margin: 0; }
 .elements button { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; margin-bottom: 5px; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg2); line-height: 1.35; }
 .elements span { flex: 1; min-width: 0; }
@@ -121,6 +122,8 @@ details.doc[open] > summary::after { content: "−"; }
 .elements .ok button { border-color: var(--green); }
 .elements .ok b { color: var(--green); }
 .elements .no b { color: var(--red2); }
+.detlist summary { padding: 11px 12px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); cursor: pointer; }
+.detlist .elements button { padding: 7px 10px; font-size: .92rem; }
 .briefing { text-align: left; }
 .brief { font-size: 1.1rem; }
 .brief h2 { font-size: 1.35rem; }
@@ -315,3 +318,11 @@ table.stats tfoot th, table.stats tfoot td { font-weight: 700; border-bottom: 0;
 .wask code { font-family: var(--mono); padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; }
 .wwhy { color: var(--dim); }
 .wproof { margin: 0 0 10px; padding: 8px 12px; border-left: 4px solid var(--green); }
+
+.runhead { font: .72rem var(--mono); text-transform: uppercase; text-align: center; border-top: 3px double var(--ink); border-bottom: 1px solid var(--ink); margin: 14px 0 8px; padding: 3px 0; }
+.columns .rub { font: 700 .8rem var(--serif); text-transform: uppercase; letter-spacing: .15em; text-align: center; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--ink); margin-bottom: 8px; padding: 2px 0; break-after: avoid; }
+.columns .lead h5 { font-size: 1.15rem; line-height: 1.15; }
+.columns .obit { border: 3px solid var(--ink); padding: 5px 6px 0; }
+.columns .ad { margin-bottom: 8px; }
+.gazette .print { text-align: center; font-size: .8rem; }
+.gazette .print a { color: var(--ink); }
