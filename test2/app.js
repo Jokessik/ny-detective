@@ -1073,7 +1073,7 @@
       art(o.body.face, 'face'),
       paras(o.body.text),
       // the joke round: five addresses that lead to one another, a last word once all are seen
-      o.body.free && S.opens.filter(x => x.body.free).length >= 5 ? h('p', null, h('i', null, 'Обход пройден: все пятеро. Диагноз бригаде: упрямы, любопытны, к Новому году годны. Глотков за это не положено.')) : null,
+      o.body.free && S.opens.filter(x => x.body.free).length >= 5 ? h('p', null, h('i', null, 'Обход пройден: все пятеро. Диагноз бригаде: упрямы, любопытны, к Новому году годны. За это все выпивают по рюмке!')) : null,
       o.drinker ? h('p', { class: 'drinker' }, `Тупик. Глоток: ${nameOf(o.drinker)}`) : null);
   }
   function go(loc, mode) {
