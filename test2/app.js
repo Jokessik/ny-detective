@@ -93,7 +93,9 @@
     return qs.map((q, i) => {
       const own = window.Match.score(texts[i] || '', q.elements.filter(e => !e.anywhere));
       let n = 0;
-      return q.elements.map(e => (e.anywhere ? found.has(e) : own[n++]));
+      // "elsewhere": stricter words under which another question's answer counts for this element too
+      return q.elements.map(e => (e.anywhere ? found.has(e) : own[n++] ||
+        (!!e.elsewhere && texts.some((t, j) => j !== i && t && window.Match.score(t, [Object.assign({}, e, { any: e.elsewhere, exact: [] })])[0]))));
     });
   }
   // a pool of single-step nudges; the game picks one itself, never about something already opened
