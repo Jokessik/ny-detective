@@ -154,7 +154,7 @@
       keys.add(key);
       const card = body.card;
       const whole = typeof body.text === 'string' ? body.text.replace(/\s+/g, ' ').trim() : '';
-      finds.push({ key, group, kind, batch, t: card.t, x: whole || card.x || '', e: card.e.filter(id => ENT.has(id)), img: (kind !== 'doc' && body.img) || null });
+      finds.push({ key, group, kind, batch, t: card.t, x: whole || card.x || '', e: card.e.filter(id => ENT.has(id)), img: (kind !== 'doc' && body.img) || null, face: (kind !== 'doc' && body.face) || null });
     }
     function materials(n) {                               // what the phones show once chapter n begins
       if (!started || (BRIEF && !briefed) || n > NCH) return;
@@ -276,17 +276,9 @@
       h('button', { class: 'btn', onclick: askRoom }, 'Другой код')));
   }
 
-  const SILHOUETTE = {
-    person: '<circle cx="17" cy="15" r="8"/><path d="M3 40c1-12 7-15 14-15s13 3 14 15z"/>',
-    number: '<path d="M11 8h4l-1 7h6l1-7h4l-1 7h4v4h-5l-1 5h4v4h-5l-1 7h-4l1-7h-6l-1 7H5l1-7H3v-4h4l1-5H5v-4h4zm2 11-1 5h6l1-5z"/>',
-    place: '<path d="M5 34V18l12-9 12 9v16H20V24h-6v10z"/>'
-  };
-  const KIND = { visit: 'Поездка', call: 'Звонок', lookup: 'Справка', doc: 'Материалы дела' };
-  const COLS = 7, LEFT = 36, WIDTH = 1848, GAP = 16, ROWGAP = 16, TOP = 100, BOTTOM = 1064;
-  const CHIP_COLS = 10, CHIP_GAP = 14, CHIP_W = (WIDTH - CHIP_GAP * (CHIP_COLS - 1)) / CHIP_COLS;
-  const CENTRE_OUT = [4, 5, 3, 6, 2, 7, 1, 8, 0, 9];     // a chip keeps its slot; the first ones sit in the middle
+  const LEFT = 36, WIDTH = 1848, TOP = 100, BOTTOM = 1064;
   const SIDE = 300, SIDE_GAP = 24;                       // the column for the players' own notes, on the right
-  const CHIP_ROWS = 2;                                   // when there are more, the most recently named stay
+  const CHIP_ROWS = 1;
 
   // People/numbers/places on the board: named by at least two found clues.
   // The order is the moment each one got there, so earlier chips never move when later ones appear.
@@ -414,135 +406,175 @@
     scale();
   }
 
+  /* The look of a real detective board. A person is a round portrait, a place a blue street sign, a number a white tag;
+     every clue is a paper note under a sign that says where it came from, with its whole text. Notes that name the same
+     one hang in a chain under that one, and each name in a text is marked in the colour of its portrait. */
   const HUES = ['#e0453d', '#3d8fd6', '#4caf50', '#b05fc8', '#e07b16', '#12a3a4', '#d14783', '#8183e8', '#b98a63', '#8aa80c'];
-  const GUT = 14, ROW = 18;
-  function cardEl(f) {
-    return h('div', { class: `card wall ${f.kind}`, 'data-key': f.key },
-      h('div', { class: 'lab' }, f.t),
-      f.img ? h('div', { class: 'pic' }, h('img', { src: f.img, alt: '' })) : null,
-      f.x ? h('div', { class: 'x' }, f.x) : null);
+  const GUT = 30, GAPY = 24, HUB = 96, SIZES = [26, 23, 21, 20];
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // a name in any of its endings: «Тася», «Таси», «Тасю»
+  const nameRe = name => new RegExp('(?<![\\p{L}\\d])' + name.split(' ').map(w => {
+    const stem = w.length > 3 ? w.replace(/[аяыиейьо]$/i, '') : w;
+    return /\d/.test(w) ? esc(w) : esc(stem) + '\\p{L}{0,3}';
+  }).join('\\s+') + '(?![\\p{L}\\d])', 'gu');
+  function marked(text, marks) {
+    const hits = [];
+    for (const m of marks) {
+      m.re.lastIndex = 0;
+      for (let r; (r = m.re.exec(text));) hits.push([r.index, r.index + r[0].length, m.hue]);
+    }
+    if (!hits.length) return text;
+    hits.sort((a, b) => a[0] - b[0]);
+    const out = [];
+    let at = 0;
+    for (const [from, to, hue] of hits) {
+      if (from < at) continue;
+      out.push(text.slice(at, from), h('mark', { style: `border-color:${hue};background:${hue}47` }, text.slice(from, to)));
+      at = to;
+    }
+    out.push(text.slice(at));
+    return out;
   }
-  // Put cards, in the given order, into columns; what does not fit below starts the next page. Long texts are two columns wide.
-  function pack(finds, width, zone, cols, size, cache) {
-    const cw = (width - GUT * (cols - 1)) / cols;
-    const probe = h('div', { class: 'probe', style: `font-size:${size}px` });
+  function cardEl(f, marks) {
+    return h('div', { class: `card note ${f.kind}`, 'data-key': f.key },
+      h('div', { class: 'sign' }, f.t),
+      h('div', { class: 'paper' },
+        f.img ? h('div', { class: 'pic' }, h('img', { src: f.img, alt: '' })) : null,
+        f.face ? h('img', { class: 'face', src: f.face, alt: '' }) : null,
+        f.x ? h('div', { class: 'x' }, marked(f.x, marks.filter(m => f.e.includes(m.id)))) : null));
+  }
+  // The portrait of a person, only if the team has already seen it: on a note whose sign carries that very name.
+  function faceOf(e, finds) {
+    if (e.kind !== 'person') return null;
+    const re = nameRe(e.name);
+    const seenFaces = new Set(finds.filter(f => { re.lastIndex = 0; return f.face && re.test(f.t); }).map(f => f.face));
+    return seenFaces.size === 1 ? [...seenFaces][0] : null;
+  }
+  function hubEl(e, hue, face) {
+    const portrait = e.kind === 'person';
+    return h('div', { class: `hub ${e.kind}`, 'data-ent': e.id, style: `--hue:${hue}` },
+      portrait ? h('i', null, face ? h('img', { src: face, alt: '' }) : e.name[0]) : null,
+      h('b', null, e.name), e.stamp ? h('span', { class: 'stamp' }, e.stamp) : null);
+  }
+
+  // Columns of notes. A chain stays in one column while it fits and goes on in the next one under the same portrait.
+  function pack(groups, width, cols, size, marks) {
+    const w = Math.floor((width - GUT * (cols - 1)) / cols), zone = BOTTOM - TOP;
+    const probe = h('div', { class: 'probe' });
     stage.append(probe);
-    const items = finds.map(f => {
-      let span = 1;
-      const measure = () => {
-        const w = Math.floor(span * cw + (span - 1) * GUT), key = `${f.key}|${w}|${size}`;
-        if (!cache.has(key)) {
-          const el = cardEl(f);
-          el.style.width = w + 'px';
+    const measure = (f, hub) => {
+      const room_ = zone - (hub ? HUB + GAPY : 0);
+      let fs = size, hgt;
+      for (;;) {                                            // a very long text gets smaller letters, not cut
+        const names = marks.filter(m => f.e.includes(m.id)).length;
+        const key = `${f.key}|${w}|${fs}|${names}`;
+        if (!heights.has(key)) {
+          const el = cardEl(f, marks);
+          el.style.width = w + 'px'; el.style.fontSize = fs + 'px';
           probe.append(el);
-          cache.set(key, el.offsetHeight);
+          heights.set(key, el.offsetHeight);
           el.remove();
         }
-        return { f, span, w, hgt: cache.get(key) };
-      };
-      let m = measure();
-      while (m.hgt > zone * 0.66 && span < 3) { span++; m = measure(); }   // a very long text goes wider, not off the screen
-      return m;
-    });
-    probe.remove();
-    const pages = [];
-    let used = null, list = null;
-    const fresh = () => { used = Array(cols).fill(0); list = []; pages.push(list); };
-    const spot = it => {
-      let best = null;
-      for (let c = 0; c + it.span <= cols; c++) {
-        const y = Math.max(...used.slice(c, c + it.span));
-        if (y + it.hgt <= zone && (!best || y < best.y)) best = { c, y };
+        hgt = heights.get(key);
+        if (hgt <= room_ || fs <= 13) return { fs, hgt };
+        fs--;
       }
-      return best;
     };
-    // newest first; when the next one no longer fits, a shortly older and smaller one may fill the gap
-    const left = items.slice();
-    while (left.length) {
-      fresh();
-      for (let i = 0; i < left.length && i < 8;) {
-        const at = spot(left[i]) || (list.length ? null : { c: 0, y: 0 });
-        if (!at) { i++; continue; }
-        const it = left.splice(i, 1)[0];
-        list.push({ ...it, x: at.c * (cw + GUT), y: at.y });
-        for (let c = at.c; c < at.c + it.span; c++) used[c] = at.y + it.hgt + ROW;
+    const pages = [];
+    let used = null;
+    const newPage = () => { used = Array(cols).fill(0); pages.push([]); };
+    newPage();
+    for (const g of groups) {
+      let col = -1;
+      for (const f of g.list) {
+        const m = measure(f, g.hub);
+        const fits = c => used[c] + m.hgt <= zone;
+        const head = g.hub ? HUB + GAPY : 0;
+        if (col < 0 || !fits(col)) {
+          let next = used.findIndex((y, c) => c > col && y + head + m.hgt <= zone);
+          if (next < 0) { newPage(); next = 0; }
+          col = next;
+          if (g.hub) { pages[pages.length - 1].push({ hub: g.hub, col, x: col * (w + GUT), y: used[col] }); used[col] += head; }
+        }
+        pages[pages.length - 1].push({ f, hub: g.hub, col, x: col * (w + GUT), y: used[col], ...m });
+        used[col] += m.hgt + GAPY;
       }
     }
-    if (!pages.length) fresh();
-    return { pages, size };
+    probe.remove();
+    return { pages, w };
   }
-  function plan(finds, last, width, fresh) {
-    const nameCols = width > 1600 ? 10 : 8;
-    const names = chipsFor(finds, nameCols);
-    const nameRows = Math.max(1, Math.ceil(names.length / nameCols));
-    const across = Math.ceil(names.length / nameRows);
-    const nameW = Math.min(230, (width - 10 * (across - 1)) / Math.max(1, across)), nameH = 46;
-    const bandH = names.length ? nameRows * (nameH + 8) - 8 : 0;
-    const top = TOP + (bandH ? bandH + 30 : 6), zone = BOTTOM - top;
 
-    const cards = finds.slice().reverse();                  // newest first
-    const cache = heights, colsFor = width > 1600 ? [6, 5, 7, 8] : [5, 4, 6];
+  function plan(finds, last, width, fresh) {
+    const names = chipsFor(finds, 1000);                   // everything named by at least two notes
+    const marks = names.map((id, i) => ({ id, hue: HUES[i % HUES.length], re: nameRe(ENT.get(id).name) }));
+    const rankOf = id => ({ person: 0, place: 1, number: 2 })[ENT.get(id).kind] ?? 3;
+    const chains = new Map();
+    for (const f of finds.slice().reverse()) {              // newest first; so are the chains, by their newest note
+      const id = f.e.filter(x => names.includes(x)).sort((a, b) => rankOf(a) - rankOf(b))[0] || '';
+      if (!chains.has(id)) chains.set(id, { hub: id, list: [] });
+      chains.get(id).list.push(f);
+    }
+    // a portrait is worth its place only over two notes or more
+    const groups = [...chains.values()].map(g => (g.list.length > 1 ? g : { hub: '', list: g.list }));
+    const colsFor = width > 1600 ? 5 : 4;
     let best = null;
     // one screen for everything, in the largest type that allows it
-    if (finds.reduce((n, f) => n + f.x.length, 0) < 9000) {
-      for (const size of [28, 25, 23, 21, 20, 19, 18, 17]) {
-        for (const cols of colsFor) {
-          const p = pack(cards, width, zone, cols, size, cache);
-          if (p.pages.length === 1) { best = p; break; }
-        }
-        if (best) break;
+    if (finds.reduce((n, f) => n + f.x.length, 0) < 5000) {
+      for (const size of SIZES) {
+        const p = pack(groups, width, colsFor, size, marks);
+        if (p.pages.length === 1) { best = p; break; }
       }
     }
-    if (!best) for (const cols of colsFor.slice(0, 3)) {
-      const p = pack(cards, width, zone, cols, 20, cache);
-      if (!best || p.pages.length < best.pages.length) best = p;
-    }
+    if (!best) best = pack(groups, width, colsFor, 20, marks);
     pageCount = best.pages.length;
     page = Math.min(page, pageCount - 1);
 
-    const news = new Map(names.map(id => [id, fresh('chip-' + id)]));
     const hot = finds.filter(f => f.batch === last).length <= 3;
+    const faces = new Map(names.map(id => [id, faceOf(ENT.get(id), finds)]));
+    const shift = Math.max(0, Math.floor((width - (colsFor * best.w + GUT * (colsFor - 1))) / 2));
     return (sheet, index) => {
-    const chipAt = new Map();
-    const step = (width - nameW) / Math.max(1, across - 1);
-    names.forEach((id, i) => {
-      const e = ENT.get(id), hue = HUES[i % HUES.length];
-      const el = h('div', { class: `tag ${e.kind}${news.get(id)}`, 'data-ent': id, style: `--hue:${hue}` },
-        h('b', null, e.name), e.stamp ? h('span', { class: 'stamp' }, e.stamp) : null);
-      const x = LEFT + (across > 1 ? Math.floor(i / nameRows) * step : (width - nameW) / 2), y = TOP + (i % nameRows) * (nameH + 8);
-      box(el, x, y, nameW, nameH);
-      sheet.append(el);
-      chipAt.set(id, { x, y, hue });
-    });
-
-    const wires = s_('svg', { class: 'wires', width: 1920, height: 1080 });   // under the cards: no thread ever crosses a text
-    const heads = s_('svg', { class: 'pins', width: 1920, height: 1080 });    // the pins stay on top, in the colour of the name
-    const placed = best.pages[index].map(it => {
-      const x = LEFT + it.x, y = top + it.y;
-      const el = cardEl(it.f);
-      el.style.fontSize = best.size + 'px';
-      box(el, x, y, it.w);
-      const newest = hot && it.f.batch === last;
-      if (newest) el.classList.add('new');
-      if (fresh(it.f.key)) el.classList.add('pop');
-      sheet.append(el);
-      return { f: it.f, x, y, w: it.w, newest };
-    });
-    for (const p of placed.slice().sort((a, b) => a.newest - b.newest)) {
-      const ids = p.f.e.filter(id => chipAt.has(id));
-      ids.forEach((id, k) => {
-        const c = chipAt.get(id);
-        const from = [Math.round(p.x + p.w / 2 + (k - (ids.length - 1) / 2) * 16), p.y + 1];
-        const to = [Math.round(c.x + nameW / 2 + (p.x + p.w / 2 - c.x - nameW / 2) / 12), c.y + nameH - 3];
-        const color = p.newest ? '#f2c24e' : c.hue;
-        s_('path', { d: `M${from} Q${(from[0] + to[0]) / 2},${(from[1] + to[1]) / 2 + 14} ${to}`, stroke: color,
-          'stroke-width': p.newest ? 5 : 2, opacity: p.newest ? 0.9 : 0.65, fill: 'none' }, wires);
-        s_('circle', { cx: from[0], cy: from[1], r: 5, fill: color, stroke: '#0008', 'stroke-width': 1.5 }, heads);
-      });
-    }
-    const n = placed.find(p => p.newest);
-    if (n) sheet.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(n.x + n.w - 80, 1810), n.y - 14));
-    sheet.append(wires, heads);
+      const wires = s_('svg', { class: 'wires', width: 1920, height: 1080 });   // under the notes: no thread ever crosses a text
+      const heads = s_('svg', { class: 'pins', width: 1920, height: 1080 });
+      const hubs = new Map(), notes = [];
+      let prev = null;
+      const thread = (from, to, color, thick) => s_('path', { d: `M${from} Q${(from[0] + to[0]) / 2},${(from[1] + to[1]) / 2 + 16} ${to}`,
+        stroke: color, 'stroke-width': thick, fill: 'none', opacity: 0.9 }, wires);
+      const pin = at => s_('circle', { cx: at[0], cy: at[1], r: 8, fill: '#c4190f', stroke: '#0009', 'stroke-width': 2 }, heads);
+      for (const it of best.pages[index]) {
+        const x = LEFT + shift + it.x, y = TOP + it.y;
+        if (!it.f) {
+          const i = names.indexOf(it.hub);
+          const el = hubEl(ENT.get(it.hub), HUES[i % HUES.length], faces.get(it.hub));
+          if (fresh('chip-' + it.hub)) el.classList.add('pop');
+          box(el, x, y, best.w, HUB);
+          sheet.append(el);
+          const at = [x + 48, y + HUB - 5];
+          if (!hubs.has(it.hub)) hubs.set(it.hub, at);
+          prev = { id: it.hub, col: it.col, at };
+          continue;
+        }
+        const el = cardEl(it.f, marks);
+        el.style.fontSize = it.fs + 'px';
+        box(el, x, y, best.w);
+        el.style.rotate = tilt(it.f.key) * 0.45 + 'deg';
+        const newest = hot && it.f.batch === last;
+        if (newest) el.classList.add('new');
+        if (fresh(it.f.key)) el.classList.add('pop');
+        sheet.append(el);
+        const top = [x + 56 + (fnv1a(it.f.key) % (best.w - 112)), y + 7];
+        if (prev && it.hub && prev.id === it.hub && prev.col === it.col) thread(prev.at, top, '#b3150c', 4);
+        if (it.hub) pin(top);
+        prev = { id: it.hub, col: it.col, at: [top[0], y + it.hgt - 8] };
+        notes.push({ it, top, x, y, newest });
+      }
+      // the other names a note mentions, when their portrait is on this page
+      for (const n of notes) for (const id of n.it.f.e) {
+        if (id !== n.it.hub && hubs.has(id)) thread(n.top, hubs.get(id), '#b3150c99', 2.5);
+      }
+      for (const at of hubs.values()) pin(at);
+      const n = notes.find(p => p.newest);
+      if (n) sheet.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(n.x + best.w - 80, 1810), n.y - 14));
+      sheet.append(wires, heads);
     };
   }
 
