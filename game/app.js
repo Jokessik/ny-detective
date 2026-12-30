@@ -89,7 +89,11 @@
     for (const r of S.queries) if (r.hit) open.add(`${r.loc.id}.${r.loc.lookup.entries.indexOf(r.hit)}`);
     const taken = new Set(S.hints.values());
     const ready = x => (x.after || []).every(id => open.has(id));
-    const left = HINTS.filter(x => !taken.has(x.id));
+    // what the team has already written down correctly on the sheet counts as understood
+    const qs = questionsOf();
+    const hits = qs.map((q, i) => window.Match.score(draftText('f', i), q.elements));
+    const known = x => (x.e || []).length > 0 && x.e.every(r => { const [i, k] = r.split('.'); return hits[i] && hits[i][k]; });
+    const left = HINTS.filter(x => !taken.has(x.id) && !known(x));
     // first the next step the team has a lead to, then any unopened step, then what to compare
     const leads = left.filter(x => x.need && x.need.some(id => !open.has(id)));
     return leads.find(ready) || leads[0] || left.find(x => !x.need && ready(x)) || null;
@@ -105,7 +109,6 @@
   function fold() {
     const s = { players: [], names: new Map(), started: false, briefed: false, solved: null, hints: new Map(), opens: [], openById: new Map(),
       queries: [], queryById: new Map(), drafts: {}, marks: {}, notes: [], reveal: false, allSips: new Set(), over: false };
-    let lastDrinker = null;
     for (const e of Array.from(events.values()).sort(cmp)) {
       if (e.type === 'join') {
         if (!s.names.has(e.by)) { s.players.push(e.by); }
@@ -120,8 +123,8 @@
         const o = { ev: e, loc, mode: e.mode, ver: e.ver, body: content(loc, e.mode, e.ver), drinker: null };
         o.empty = !!o.body.dead;
         if (o.empty && s.players.length) {
-          const i = s.players.indexOf(lastDrinker);
-          o.drinker = lastDrinker = s.players[(i + 1) % s.players.length];
+          // random, but the same on every phone: it depends only on the room and the address
+          o.drinker = s.players[fnv1a(`${room}|${loc.id}`) % s.players.length];
         }
         s.opens.push(o); s.openById.set(e.id, o);
       } else if (e.type === 'query') {
@@ -762,7 +765,7 @@
       qs.forEach((q, i) => flushDraft(key, i));
       const empty = qs.filter((q, i) => !draftText(key, i).trim()).length;
       dialog('Выдвинуть обвинение?',
-        (empty ? `Без ответа вопросов: ${empty}. ` : '') + 'Это единственная попытка, исправить потом нельзя. Что угадано, а что нет, узнаете после отправки. Неверно названный убийца стоит каждому по шоту.', 'Отправить',
+        (empty ? `Без ответа вопросов: ${empty}. ` : '') + 'Это единственная попытка, исправить потом нельзя. Что угадано, а что нет, узнаете после отправки. Неверно названный виновный стоит каждому по шоту.', 'Отправить',
         () => { if (!S.solved) emit({ id: `s-${key}`, type: 'submit', ch: key, ans: qs.map((q, i) => draftText(key, i).slice(0, 1200)) }); });
     });
     return h('div', { class: 'questions' }, h('p', { class: 'muted' }, 'Черновики общие: пишет любой, видят все. Отправляет кто-то один за всю команду.'), blocks, btn);
@@ -887,7 +890,7 @@
   // a handful of hints for the whole evening, behind one button
   function askHint() {
     const n = S.hints.size + 1;
-    const nothing = () => dialog('Подсказывать больше нечего', 'Всё, что можно подсказать, у вас уже открыто. Глоток делать не надо.', 'Понятно', null, { noCancel: true });
+    const nothing = () => dialog('Подсказывать больше нечего', 'Всё, что можно подсказать, вы уже нашли или записали в бланк. Глоток делать не надо.', 'Понятно', null, { noCancel: true });
     if (!pickHint()) return nothing();
     dialog('Открыть подсказку?', 'Все делают по глотку.', 'Открыть', () => {
       // chosen at the moment of opening: the team may have moved on while the question was on screen
