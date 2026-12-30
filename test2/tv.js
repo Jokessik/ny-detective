@@ -311,6 +311,7 @@
   /* Every clue is shown with its whole text. If all of them fit on one screen they are all on it; otherwise the board
      has pages, newest first, turned with the arrows of the remote. Nothing ever turns on its own. */
   let page = 0, pageCount = 1, latest = 0, current = null;
+  const heights = new Map();                                // measured once per card, so that turning a page is quick
   function turn(d) {
     const next = Math.max(0, Math.min(pageCount - 1, page + d));
     if (next === page || !current) return;
@@ -454,7 +455,7 @@
     const top = TOP + (bandH ? bandH + 30 : 6), zone = BOTTOM - top;
 
     const cards = finds.slice().reverse();                  // newest first
-    const cache = new Map(), colsFor = width > 1600 ? [6, 5, 7, 8] : [5, 4, 6];
+    const cache = heights, colsFor = width > 1600 ? [6, 5, 7, 8] : [5, 4, 6];
     let plan = null;
     // one screen for everything, in the largest type that allows it
     if (finds.reduce((n, f) => n + f.x.length, 0) < 9000) {

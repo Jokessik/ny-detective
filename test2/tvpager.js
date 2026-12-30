@@ -35,7 +35,14 @@
       return c;
     });
   }
-  function turn(d) {
+  // A tap shows at once and holds until the board answers, so that impatient taps do not skip pages.
+  let asked = null;                                             // {button, from, at}
+  const waiting = () => asked && tv && tv.page === asked.from && Date.now() - asked.at < 4000;
+  function turn(d, button) {
+    if (waiting()) return;
+    asked = { button, from: tv.page, at: Date.now() };
+    if (navigator.vibrate) navigator.vibrate(30);
+    draw();
     const msg = JSON.stringify({ id: rnd(), d });
     for (const c of clients) if (c.connected) c.publish(base + '/tvc', msg);
   }
@@ -44,14 +51,15 @@
   style.textContent = '#tvbar{flex:none;display:flex;align-items:center;gap:8px;padding:6px 8px;background:#2a211a;border-top:1px solid #ffffff22}' +
     '#tvbar button{flex:1;min-height:44px;border:0;border-radius:10px;background:#d9a441;color:#1d1a15;font:700 16px/1.1 inherit;font-family:inherit}' +
     '#tvbar button:disabled{opacity:.3}' +
+    '#tvbar button:active,#tvbar button.hit{background:#fff;box-shadow:0 0 0 3px #d9a441 inset;transform:scale(.96);opacity:1}' +
     '#tvbar span{flex:none;min-width:86px;text-align:center;color:#e9e1d0;font-size:13px;line-height:1.25}';
   document.head.append(style);
   const bar = document.createElement('div');
   bar.id = 'tvbar';
   const newer = document.createElement('button'), label = document.createElement('span'), older = document.createElement('button');
   newer.textContent = '◀ новее'; older.textContent = 'старее ▶';
-  newer.addEventListener('click', () => turn(-1));
-  older.addEventListener('click', () => turn(1));
+  newer.addEventListener('click', () => turn(-1, newer));
+  older.addEventListener('click', () => turn(1, older));
   bar.append(newer, label, older);
 
   function draw() {
@@ -59,7 +67,11 @@
     if (!nav || !tv || tv.pages < 2 || Date.now() - tv.at > 10000) { bar.remove(); return; }
     newer.disabled = tv.page <= 0;
     older.disabled = tv.page >= tv.pages - 1;
-    label.innerHTML = `на телевизоре<br>стр. ${tv.page + 1} из ${tv.pages}`;
+    const busy = waiting();
+    if (!busy) asked = null;
+    newer.classList.toggle('hit', busy && asked.button === newer);
+    older.classList.toggle('hit', busy && asked.button === older);
+    label.innerHTML = busy ? 'листаю…' : `на телевизоре<br>стр. ${tv.page + 1} из ${tv.pages}`;
     if (bar.nextElementSibling !== nav) nav.before(bar);
   }
   setInterval(() => {
