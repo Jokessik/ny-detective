@@ -57,7 +57,7 @@
   const bar = document.createElement('div');
   bar.id = 'tvbar';
   const newer = document.createElement('button'), label = document.createElement('span'), older = document.createElement('button');
-  newer.textContent = '◀ новее'; older.textContent = 'старее ▶';
+  newer.textContent = '▲ новее'; older.textContent = '▼ старее';
   newer.addEventListener('click', () => turn(-1, newer));
   older.addEventListener('click', () => turn(1, older));
   bar.append(newer, label, older);

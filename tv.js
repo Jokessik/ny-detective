@@ -224,9 +224,25 @@
     if (hgt != null) el.style.height = hgt + 'px';
     return el;
   };
+  // Two ways of showing: a single 1920x1080 stage scaled to the screen (code entry, waiting), and the board,
+  // where every page is a screen of its own, one under another, so that a TV can scroll it by itself.
+  const fit = () => Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
   function scale() {
-    const k = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
-    stage.style.transform = `translate(${(window.innerWidth - 1920 * k) / 2}px,${(window.innerHeight - 1080 * k) / 2}px) scale(${k})`;
+    const board = document.documentElement.classList.contains('scroll');
+    const k = fit(), x = (window.innerWidth - 1920 * k) / 2, y = (window.innerHeight - 1080 * k) / 2;
+    const move = `translate(${x}px,${y}px) scale(${k})`;
+    stage.style.transform = board ? 'none' : move;
+    if (!board) return;
+    for (const slot of stage.querySelectorAll('.slot')) {
+      slot.style.height = window.innerHeight + 'px';
+      slot.firstChild.style.transform = move;
+    }
+    window.scrollTo(0, page * window.innerHeight);
+  }
+  function scrolling(on) {
+    document.documentElement.classList.toggle('scroll', on);
+    if (!on) window.scrollTo(0, 0);
+    scale();
   }
   window.addEventListener('resize', scale);
 
@@ -237,6 +253,7 @@
   function renderJoin() {
     if (screen === 'join') return;
     screen = 'join';
+    scrolling(false);
     const input = h('input', { maxlength: 4, placeholder: 'КОД', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Код комнаты' });
     const status = h('p', null, 'Код из четырёх букв виден на телефонах: кнопка в правом верхнем углу.');
     const go = () => {
@@ -257,6 +274,7 @@
     const sig = 'wait|' + text;
     if (screen === sig) return;
     screen = sig;
+    scrolling(false);
     stage.replaceChildren(h('div', { class: 'center' }, h('h1', null, META.title), h('div', { class: 'code' }, room), h('p', null, text),
       h('button', { class: 'btn', onclick: askRoom }, 'Другой код')));
   }
@@ -293,11 +311,11 @@
   const tilt = key => ((fnv1a(key) % 29) - 14) / 10;
 
   // the team's own guesses: handwritten sticky notes in their own column, never wired to anything
-  function renderNotes(notes, fresh) {
+  function renderNotes(sheet, notes, fresh) {
     const list = h('div', { class: 'memos' });
     const more = h('p', { class: 'more' });
     const col = h('aside', { id: 'notes' }, h('h3', null, 'Наша версия'), list, more);
-    stage.append(col);
+    sheet.append(col);
     const els = notes.map((n, i) => h('div', { class: `memo c${fnv1a(n.who) % 4}${i ? '' : ' newest'}${fresh('memo-' + n.id + n.lc)}`, 'data-note': n.id },
       i ? null : h('em', null, 'свежая'), h('p', null, n.text), h('b', null, `— ${n.who}`)));
     els.forEach((el, i) => { el.style.rotate = (i ? tilt(notes[i].id) : 0) + 'deg'; list.append(el); });
@@ -315,9 +333,27 @@
   function turn(d) {
     const next = Math.max(0, Math.min(pageCount - 1, page + d));
     if (next === page || !current) return;
-    page = next;
-    renderBoard(current);
+    go(next);
   }
+  function go(next) {
+    page = next;
+    window.scrollTo(0, page * window.innerHeight);
+    announce();
+  }
+  // The TV's own scrolling (the channel buttons on many of them): however far it moved, that is one page or more.
+  let rest = null;
+  window.addEventListener('scroll', () => {
+    clearTimeout(rest);
+    rest = setTimeout(() => {
+      if (!document.documentElement.classList.contains('scroll')) return;
+      const H = window.innerHeight, at = window.scrollY / H;
+      let next = Math.round(at);
+      if (Math.abs(at - next) * H > 4) next = at > page ? Math.max(page + 1, next) : Math.min(page - 1, next);
+      next = Math.max(0, Math.min(pageCount - 1, next));
+      if (next !== page) go(next);
+      else if (Math.abs(window.scrollY - page * H) > 4) window.scrollTo(0, page * H);
+    }, 120);
+  }, { passive: true });
   // Phones can turn the pages too (tvpager.js): the board says which page it shows, and does what a phone asks.
   // Nothing of the game is published, so the board still is not a player.
   function announce() {
@@ -335,13 +371,16 @@
     turn(m.d);
   }
   // The arrows, and whatever a TV browser sends for the channel and track buttons (names, or the old TV key codes).
-  const NEXT_KEYS = ['ArrowRight', 'ArrowDown', 'PageDown', 'ChannelUp', 'MediaTrackNext', 427, 34, 417, 425];
-  const PREV_KEYS = ['ArrowLeft', 'ArrowUp', 'PageUp', 'ChannelDown', 'MediaTrackPrevious', 428, 33, 412, 424];
+  const NEXT_KEYS = ['ArrowRight', 'ArrowDown', 'PageDown', 'ChannelDown', 'MediaTrackNext', 428, 34, 417, 425];
+  const PREV_KEYS = ['ArrowLeft', 'ArrowUp', 'PageUp', 'ChannelUp', 'MediaTrackPrevious', 427, 33, 412, 424];
   window.addEventListener('keydown', e => {
     const has = list => list.includes(e.key) || list.includes(e.keyCode);
-    if (has(NEXT_KEYS)) { e.preventDefault(); turn(1); }
-    else if (has(PREV_KEYS)) { e.preventDefault(); turn(-1); }
-    else if (room && e.key !== 'Enter') showKey(e.keyCode);
+    const d = has(NEXT_KEYS) ? 1 : has(PREV_KEYS) ? -1 : 0;
+    if (!d) { if (room && e.key !== 'Enter') showKey(e.keyCode); return; }
+    if (!document.documentElement.classList.contains('scroll')) return;
+    // let the TV scroll by itself; only if nothing moved, turn the page here
+    const before = window.scrollY;
+    setTimeout(() => { if (Math.abs(window.scrollY - before) < 2) turn(d); }, 90);
   });
   // a button the board does not know: show its number for a moment, so that it can be added
   let keyTimer = null;
@@ -359,7 +398,7 @@
     const up = links.filter(l => l.up).length;
     const last = finds.reduce((m, f) => Math.max(m, f.batch), 0);
     if (last > latest) { latest = last; page = 0; }          // something new was found: back to the first page
-    const sig = 'board|' + [page, s.chapter, s.over, up > 0, finds.map(f => f.key).join(), s.notes.map(n => `${n.id}:${n.lc}`).join()].join('|');
+    const sig = 'board|' + [s.chapter, s.over, up > 0, finds.map(f => f.key).join(), s.notes.map(n => `${n.id}:${n.lc}`).join()].join('|');
     if (screen === sig) return;
     screen = sig;
     const first = seen === null;
@@ -368,23 +407,31 @@
 
     // a case in one piece says nothing about chapters
     const where = s.over ? 'дело закрыто' : NCH < 2 ? '' : s.chapter === FINAL ? 'финал' : `глава ${s.chapter}`;
-    const pager = h('div', { class: 'pager' });
-    stage.replaceChildren(h('header', null,
-      h('h1', null, META.title + ' ', where ? h('em', null, '· ' + where) : null),
-      pager,
-      h('div', { class: 'meta' },
-        h('span', null, 'Улик: ', h('b', { id: 'count' }, String(finds.length))),
-        h('button', { onclick: askRoom, title: 'Другая комната' }, room),
-        h('i', { class: 'dot' + (up ? '' : ' off'), title: up ? 'на связи' : 'нет связи' }))));
-
     const side = s.notes.length ? SIDE + SIDE_GAP : 0;
-    renderWall(finds, last, WIDTH - side, fresh);
-    if (pageCount > 1) pager.append(
-      h('button', { class: page ? '' : 'none', onclick: () => turn(-1) }, '◀ новее'),
-      h('span', null, `Страница ${page + 1} из ${pageCount}`),
-      h('button', { class: page < pageCount - 1 ? '' : 'none', onclick: () => turn(1) }, 'старее ▶'),
-      h('i', null, 'листайте стрелками пульта'));
-    if (side) renderNotes(s.notes, fresh);
+    const draw = plan(finds, last, WIDTH - side, fresh);
+    const sheets = [];
+    for (let i = 0; i < pageCount; i++) sheets.push(h('div', { class: 'sheet' }));
+    const keep = page;
+    scrolling(true);
+    stage.replaceChildren(...sheets.map(sheet => h('div', { class: 'slot' }, sheet)));
+    sheets.forEach((sheet, i) => {
+      const pager = h('div', { class: 'pager' });
+      sheet.append(h('header', null,
+        h('h1', null, META.title + ' ', where ? h('em', null, '· ' + where) : null),
+        pager,
+        h('div', { class: 'meta' },
+          h('span', null, 'Улик: ', h('b', { class: 'count' }, String(finds.length))),
+          h('button', { onclick: askRoom, title: 'Другая комната' }, room),
+          h('i', { class: 'dot' + (up ? '' : ' off'), title: up ? 'на связи' : 'нет связи' }))));
+      if (pageCount > 1) pager.append(
+        h('button', { class: i ? '' : 'none', onclick: () => turn(-1) }, '▲ вверх: новее'),
+        h('span', null, `Страница ${i + 1} из ${pageCount}`),
+        h('button', { class: i < pageCount - 1 ? '' : 'none', onclick: () => turn(1) }, '▼ вниз: старее'));
+      draw(sheet, i);
+      if (side) renderNotes(sheet, s.notes, fresh);
+    });
+    page = keep;
+    scale();
     announce();
   }
 
@@ -445,7 +492,7 @@
     if (!pages.length) fresh();
     return { pages, size };
   }
-  function renderWall(finds, last, width, fresh) {
+  function plan(finds, last, width, fresh) {
     const nameCols = width > 1600 ? 10 : 8;
     const names = chipsFor(finds, nameCols);
     const nameRows = Math.max(1, Math.ceil(names.length / nameCols));
@@ -456,48 +503,50 @@
 
     const cards = finds.slice().reverse();                  // newest first
     const cache = heights, colsFor = width > 1600 ? [6, 5, 7, 8] : [5, 4, 6];
-    let plan = null;
+    let best = null;
     // one screen for everything, in the largest type that allows it
     if (finds.reduce((n, f) => n + f.x.length, 0) < 9000) {
       for (const size of [28, 25, 23, 21, 20, 19, 18, 17]) {
         for (const cols of colsFor) {
           const p = pack(cards, width, zone, cols, size, cache);
-          if (p.pages.length === 1) { plan = p; break; }
+          if (p.pages.length === 1) { best = p; break; }
         }
-        if (plan) break;
+        if (best) break;
       }
     }
-    if (!plan) for (const cols of colsFor.slice(0, 3)) {
+    if (!best) for (const cols of colsFor.slice(0, 3)) {
       const p = pack(cards, width, zone, cols, 20, cache);
-      if (!plan || p.pages.length < plan.pages.length) plan = p;
+      if (!best || p.pages.length < best.pages.length) best = p;
     }
-    pageCount = plan.pages.length;
+    pageCount = best.pages.length;
     page = Math.min(page, pageCount - 1);
 
+    const news = new Map(names.map(id => [id, fresh('chip-' + id)]));
+    const hot = finds.filter(f => f.batch === last).length <= 3;
+    return (sheet, index) => {
     const chipAt = new Map();
     const step = (width - nameW) / Math.max(1, across - 1);
     names.forEach((id, i) => {
       const e = ENT.get(id), hue = HUES[i % HUES.length];
-      const el = h('div', { class: `tag ${e.kind}${fresh('chip-' + id)}`, 'data-ent': id, style: `--hue:${hue}` },
+      const el = h('div', { class: `tag ${e.kind}${news.get(id)}`, 'data-ent': id, style: `--hue:${hue}` },
         h('b', null, e.name), e.stamp ? h('span', { class: 'stamp' }, e.stamp) : null);
       const x = LEFT + (across > 1 ? Math.floor(i / nameRows) * step : (width - nameW) / 2), y = TOP + (i % nameRows) * (nameH + 8);
       box(el, x, y, nameW, nameH);
-      stage.append(el);
+      sheet.append(el);
       chipAt.set(id, { x, y, hue });
     });
 
-    const hot = finds.filter(f => f.batch === last).length <= 3;
     const wires = s_('svg', { class: 'wires', width: 1920, height: 1080 });   // under the cards: no thread ever crosses a text
     const heads = s_('svg', { class: 'pins', width: 1920, height: 1080 });    // the pins stay on top, in the colour of the name
-    const placed = plan.pages[page].map(it => {
+    const placed = best.pages[index].map(it => {
       const x = LEFT + it.x, y = top + it.y;
       const el = cardEl(it.f);
-      el.style.fontSize = plan.size + 'px';
+      el.style.fontSize = best.size + 'px';
       box(el, x, y, it.w);
       const newest = hot && it.f.batch === last;
       if (newest) el.classList.add('new');
       if (fresh(it.f.key)) el.classList.add('pop');
-      stage.append(el);
+      sheet.append(el);
       return { f: it.f, x, y, w: it.w, newest };
     });
     for (const p of placed.slice().sort((a, b) => a.newest - b.newest)) {
@@ -513,8 +562,9 @@
       });
     }
     const n = placed.find(p => p.newest);
-    if (n) stage.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(n.x + n.w - 80, 1810), n.y - 14));
-    stage.append(wires, heads);
+    if (n) sheet.append(box(h('div', { class: 'badge' }, 'НОВОЕ'), Math.min(n.x + n.w - 80, 1810), n.y - 14));
+    sheet.append(wires, heads);
+    };
   }
 
   function render() {
