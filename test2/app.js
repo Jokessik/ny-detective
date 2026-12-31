@@ -433,7 +433,7 @@
   }
 
   /* ---------- screens ---------- */
-  const ui = { screen: '', tab: 'case', unread: 0, caseSig: '', q: '', cat: '', district: '', logQ: '', openDetails: new Set(), expanded: new Set(), lookup: {}, details: false };
+  const ui = { screen: '', tab: 'case', unread: 0, caseSig: '', q: '', cat: '', district: '', logQ: '', sect: new Set(), openDetails: new Set(), expanded: new Set(), lookup: {}, details: false };
 
   function refresh() {
     const want = !room || !S.names.has(myId) ? 'welcome' : !S.started ? 'lobby' : BRIEF && !S.briefed ? 'briefing' : 'game';
@@ -1019,41 +1019,64 @@
     const opened = S.opens.filter(o => o.loc === loc);
     return { opened, state: opened.length ? 'seen' : '' };
   }
+  /* the address book, laid out like a printed one: private people by letter, businesses by kind,
+     each line a name, a row of dots and the address */
+  const PEOPLE = 'Люди';
+  const RANGES = ['АБ', 'ВГ', 'ДЙ', 'КЛ', 'МН', 'ОП', 'РС', 'ТФ', 'ХЯ'];
   function buildDirectory() {
-    const search = h('input', { type: 'search', class: 'search', placeholder: 'Имя, улица, телефон…', value: ui.q, autocomplete: 'off',
+    const search = h('input', { type: 'search', class: 'search', placeholder: 'Поиск: имя, улица, телефон', value: ui.q, autocomplete: 'off',
       oninput: e => { ui.q = e.target.value; renderList(); } });
-    const sel = (first, items, key) => {
-      const s = h('select', { 'aria-label': first, onchange: e => { ui[key] = e.target.value; renderList(); } },
-        h('option', { value: '' }, first), items.map(c => h('option', { value: c }, c)));
-      s.value = ui[key];
-      return s;
-    };
-    return [h('div', { class: 'filters' }, search, h('div', { class: 'row' }, sel('Все категории', META.categories, 'cat'), sel('Все районы', DISTRICTS, 'district'))),
-      h('div', { class: 'scroll' }, h('ul', { class: 'dir' }))];
+    const district = h('select', { 'aria-label': 'Район', onchange: e => { ui.district = e.target.value; renderList(); } },
+      h('option', { value: '' }, 'Все районы'), DISTRICTS.map(c => h('option', { value: c }, c)));
+    district.value = ui.district;
+    const scroll = h('div', { class: 'scroll book' }, h('h2', null, 'Адресная книга'), h('div', { class: 'dir' }),
+      h('button', { class: 'btn totop', onclick: () => { scroll.scrollTop = 0; } }, 'Наверх'));
+    return [h('div', { class: 'filters' },
+      h('div', { class: 'row' }, search, h('button', { class: 'btn clear', 'aria-label': 'Очистить поиск', onclick: () => { ui.q = search.value = ''; ui.district = district.value = ''; renderList(); } }, '✕')),
+      district), scroll];
   }
-  function renderList() {
-    const ul = app.querySelector('ul.dir');
-    if (!ul) return;
-    const q = norm(ui.q), qd = /^[\d\s+\-()]{3,}$/.test(ui.q) ? digits(ui.q) : '';
-    const words = q.split(/\s+/).filter(Boolean);
+  function bookRow(l) {
+    const st = placeStatus(l);
+    return h('li', null, h('button', { class: 'place ' + st.state, 'data-loc': l.id, onclick: () => openPlace(l.id) },
+      h('span', { class: 'line' }, h('span', { class: 'pname' }, l.name), h('span', { class: 'dots' }), h('span', { class: 'paddr' }, l.address.replace(' ул.,', ','))),
+      h('span', { class: 'pmeta' }, `${l.district} · ${l.phone}`, st.opened.length ? h('em', null, actionOf(l) === 'visit' ? ' · были' : ' · звонили') : null)));
+  }
+  function lettered(list) {
     const rows = [];
     let letter = '';
-    for (const l of SORTED) {
-      if (ui.cat && l.cat !== ui.cat) continue;
-      if (ui.district && l.district !== ui.district) continue;
-      const hay = norm(`${l.name} ${l.address} ${l.district} ${l.cat} ${l.phone}`);
-      if (words.length && !words.every(w => hay.includes(w)) && !(qd && digits(l.phone).includes(qd))) continue;
+    for (const l of list) {
       const first = sortName(l).charAt(0).toUpperCase();
       if (first !== letter) { letter = first; rows.push(h('li', { class: 'letter' }, letter)); }
-      const st = placeStatus(l);
-      rows.push(h('li', null, h('button', { class: 'place ' + st.state + (l.art ? ' has-art' : ''), 'data-loc': l.id, onclick: () => openPlace(l.id) },
-        art(l.art, 'thumb'),
-        h('span', { class: 'pname' }, l.name),
-        h('span', { class: 'paddr' }, `${l.address} · ${l.district}`),
-        h('span', { class: 'pmeta' }, h('span', null, l.cat), h('span', null, l.phone)),
-        st.opened.length ? h('span', { class: 'marks' }, h('em', null, actionOf(l) === 'visit' ? 'были' : 'звонили')) : null)));
+      rows.push(bookRow(l));
     }
-    ul.replaceChildren(...(rows.length ? rows : [h('li', { class: 'empty' }, 'Никого не нашлось.')]));
+    return h('ul', null, rows);
+  }
+  function renderList() {
+    const box = app.querySelector('.book .dir');
+    if (!box) return;
+    const q = norm(ui.q), qd = /^[\d\s+\-()]{3,}$/.test(ui.q) ? digits(ui.q) : '';
+    const words = q.split(/\s+/).filter(Boolean);
+    const found = SORTED.filter(l => {
+      if (ui.district && l.district !== ui.district) return false;
+      const hay = norm(`${l.name} ${l.address} ${l.district} ${l.cat} ${l.phone}`);
+      return !words.length || words.every(w => hay.includes(w)) || (!!qd && digits(l.phone).includes(qd));
+    });
+    if (words.length || ui.district) {
+      box.replaceChildren(found.length ? lettered(found) : h('p', { class: 'empty' }, 'Никого не нашлось.'));
+      return;
+    }
+    const group = (key, title, list) => h('details', { class: 'grp', open: ui.sect.has(key), ontoggle: e => { e.target.open ? ui.sect.add(key) : ui.sect.delete(key); } },
+      h('summary', null, title), lettered(list));
+    const initial = l => sortName(l).charAt(0).toUpperCase().replace('Ё', 'Е');
+    const people = found.filter(l => l.cat === PEOPLE);
+    box.replaceChildren(
+      h('button', { class: 'sect', onclick: () => app.querySelector('nav button[data-tab="map"]').click() }, 'Карта города'),
+      h('h3', { class: 'sect' }, 'Частные лица'),
+      ...RANGES.map(r => [r, people.filter(l => initial(l) >= r[0] && initial(l) <= r[1])]).filter(x => x[1].length)
+        .map(([r, list]) => group(r, `${r[0]}-${r[1]}`, list)),
+      h('h3', { class: 'sect' }, 'Предприятия'),
+      ...META.categories.filter(c => c !== PEOPLE).map(c => [c, found.filter(l => l.cat === c)]).filter(x => x[1].length)
+        .map(([c, list]) => group(c, c, list)));
   }
 
   /* ----- place sheet ----- */
