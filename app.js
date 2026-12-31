@@ -81,6 +81,10 @@
 
   const questionsOf = () => C.final.questions.map(q => open_(q.b));
   const maxLen = q => (q.long ? 4000 : 1200);
+  // the lighter game: questions left out (by index, so shared drafts stay in place) and places that only served them
+  const SIDE_Q = new Set(META.side?.q || []), SIDE_L = new Set(META.side?.loc || []);
+  const mainQuestion = ref => !SIDE_Q.has(+String(ref).split('.')[0]);
+  const LIGHT = 'Игра упрощена: в бланке остались только главные вопросы. Если поездка уводит в боковую ветку, это будет написано прямо под ней, и дальше по этой нитке можно не ходить. Всё найденное и написанное сохранилось.';
   // per question, per scoring element. An element marked "anywhere" counts when any one answer of the sheet
   // says it; answers are matched one by one, never glued together.
   function scoreSheet(texts) {
@@ -111,7 +115,8 @@
     const qs = questionsOf();
     const hits = scoreSheet(qs.map((q, i) => draftText('f', i)));
     const known = x => (x.e || []).length > 0 && x.e.every(r => { const [i, k] = r.split('.'); return hits[i] && hits[i][k]; });
-    const left = HINTS.filter(x => !taken.has(x.id) && !known(x));
+    const aside = x => ((x.e || []).length > 0 && !x.e.some(mainQuestion)) || ((x.need || []).length > 0 && x.need.every(id => SIDE_L.has(id)));
+    const left = HINTS.filter(x => !taken.has(x.id) && !known(x) && !aside(x));
     // first the next step the team has a lead to, then any unopened step, then what to compare
     const leads = left.filter(x => x.need && x.need.some(id => !open.has(id)));
     return leads.find(ready) || leads[0] || left.find(x => !x.need && ready(x)) || null;
@@ -783,17 +788,19 @@
 
   function questionBlock() {
     const key = 'f', qs = questionsOf();
+    let number = 0;
     const blocks = qs.map((q, i) => {
+      if (SIDE_Q.has(i)) return null;
       const a = h('textarea', { rows: q.long ? 10 : 3, maxlength: maxLen(q), class: q.long ? 'long' : null, 'data-q': i, 'data-key': key, placeholder: 'Ваш ответ своими словами…',
         oninput: () => { grow(a); saveDraft(key, i, a.value); }, onblur: () => flushDraft(key, i) });
       a.value = typing.get(`${key}-${i}`)?.dirty ? typing.get(`${key}-${i}`).text : draftText(key, i);
       setTimeout(() => { grow(a); decorate(a); });
-      return h('div', { class: 'question' }, h('h4', null, `${i + 1}. ${q.text}`), a, h('small', { class: 'who' }));
+      return h('div', { class: 'question' }, h('h4', null, `${++number}. ${q.text}`), a, h('small', { class: 'who' }));
     });
     const btn = h('button', { class: 'btn primary big', 'data-submit': true }, 'Отправить бланк');
     btn.addEventListener('click', () => {
       qs.forEach((q, i) => flushDraft(key, i));
-      const empty = qs.filter((q, i) => !draftText(key, i).trim()).length;
+      const empty = qs.filter((q, i) => !SIDE_Q.has(i) && !draftText(key, i).trim()).length;
       dialog('Выдвинуть обвинение?',
         (empty ? `Без ответа вопросов: ${empty}. ` : '') + 'Это единственная попытка, исправить потом нельзя. Что угадано, а что нет, узнаете после отправки. Неверно названный виновный стоит каждому по шоту.', 'Отправить',
         () => { if (!S.solved) emit({ id: `s-${key}`, type: 'submit', ch: key, ans: qs.map((q, i) => draftText(key, i).slice(0, maxLen(q))) }); });
@@ -911,6 +918,7 @@
     let got = 0, max = 0, shot = false, missed = 0, missedDetails = 0;
     const sub = S.solved;
     const rows = questionsOf().map((q, i) => {
+      if (SIDE_Q.has(i)) return null;
       let found = 0;
       const list = h('ul', { class: 'elements' }, q.elements.map((el, k) => {
         const auto = !!sub?.auto[i][k], mark = S.marks[`f-${i}-${k}`];
@@ -978,6 +986,7 @@
     if (!S.over) {
       out.push(h('div', { class: 'kicker' }, 'Дело'), h('h2', null, open_(CASE1.title)),
         brief,
+        SIDE_Q.size ? h('p', { class: 'howto light' }, LIGHT) : null,
         h('p', { class: 'howto' }, 'Весь город открыт сразу. Чтобы закончить дело, заполните бланк внизу и отправьте его. Объезжать всё не обязательно.'),
         h('div', { class: 'intro' }, paras(open_(CASE1.intro))),
         h('h3', null, 'Материалы дела'), materials(),
@@ -1108,6 +1117,7 @@
       o.body.img ? picture(o.body.img, o.loc.name) : null,
       art(o.body.face, 'face'),
       paras(o.body.text),
+      SIDE_L.has(o.loc.id) ? h('p', { class: 'aside' }, 'Боковая ветка: для главных вопросов это не нужно.') : null,
       // the joke round: five addresses that lead to one another, a last word once all are seen
       o.body.free && S.opens.filter(x => x.body.free).length >= 5 ? h('p', null, h('i', null, 'Обход пройден: все пятеро. Диагноз бригаде: упрямы, любопытны, к Новому году годны. За это все выпивают по рюмке!')) : null,
       o.drinker ? h('p', { class: 'drinker' }, `Тупик. Глоток: ${nameOf(o.drinker)}`) : null);
