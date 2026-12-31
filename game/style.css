@@ -329,21 +329,17 @@ table.stats tfoot th, table.stats tfoot td { font-weight: 700; border-bottom: 0;
 
 /* address book */
 .filters .row .search { flex: 1; min-width: 0; }
-.filters .clear { flex: 0 0 auto; min-width: 48px; background: #c43d52; border-color: #c43d52; color: #fff; }
-.book h2 { text-align: center; text-transform: uppercase; font-size: 1.35rem; letter-spacing: .04em; margin: 16px 12px 12px; }
-.book .dir { max-width: 640px; margin: 0 auto; padding: 0 12px; }
-.book .sect { display: block; width: 100%; text-align: left; text-transform: uppercase; font-family: inherit; font-weight: 700; font-size: 1.05rem; color: inherit; background: rgba(255,255,255,.05); border: 0; border-bottom: 1px solid #a3283a; padding: 11px 9px; margin: 10px 0 4px; }
-.book summary { list-style: none; cursor: pointer; padding: 12px 14px; border-bottom: 1px solid rgba(255,255,255,.25); color: #b7aea2; }
-.book summary::-webkit-details-marker { display: none; }
-.book details[open] > summary { color: #fff; font-weight: 700; }
+.filters .clear { flex: 0 0 auto; min-width: 48px; }
+.book .dir { max-width: 640px; margin: 0 auto; padding: 12px 12px 0; }
+.book .dir h3 { margin: 20px 2px 8px; }
 .book ul { list-style: none; margin: 0; padding: 0; }
-.book li.letter { font-weight: 700; border-bottom: 3px solid #e8e2d8; padding: 10px 0 2px; margin-bottom: 4px; }
-.book .place { display: block; width: 100%; background: none; border: 0; border-radius: 0; padding: 7px 2px; margin: 0; min-height: 0; text-align: left; }
-.book .line { display: flex; align-items: baseline; gap: 6px; }
-.book .pname { text-transform: uppercase; font-size: .9rem; margin: 0; }
-.book .dots { flex: 1; min-width: 14px; border-bottom: 2px dotted rgba(255,255,255,.35); }
-.book .paddr { font-size: .84rem; white-space: nowrap; margin: 0; }
-.book .pmeta { display: block; font-size: .72rem; opacity: .55; }
-.book .pmeta em { color: #9ccf8f; font-style: normal; }
-.book .place.seen .pname, .book .place.seen .paddr { opacity: .55; }
-.book .totop { display: block; margin: 18px auto 90px; }
+.book details.grp { margin-bottom: 7px; }
+.book summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 12px; font: 700 1.04rem var(--serif); }
+.book summary::-webkit-details-marker { display: none; }
+.book summary span { flex: 1; }
+.book summary small { font: .76rem var(--mono); color: var(--muted); }
+.book summary::after { content: "+"; font: 700 1.2rem/1 var(--mono); color: var(--accent); }
+.book details[open] > summary { border-color: var(--accent); margin-bottom: 7px; }
+.book details[open] > summary::after { content: "−"; }
+.book li.letter { top: 0; }
+.book .totop { display: block; margin: 14px auto 90px; }

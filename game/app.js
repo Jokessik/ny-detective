@@ -1019,8 +1019,7 @@
     const opened = S.opens.filter(o => o.loc === loc);
     return { opened, state: opened.length ? 'seen' : '' };
   }
-  /* the address book, laid out like a printed one: private people by letter, businesses by kind,
-     each line a name, a row of dots and the address */
+  /* the address book: private people by letter, businesses by kind, in the same cards as the rest of the game */
   const PEOPLE = 'Люди';
   const RANGES = ['АБ', 'ВГ', 'ДЙ', 'КЛ', 'МН', 'ОП', 'РС', 'ТФ', 'ХЯ'];
   function buildDirectory() {
@@ -1029,17 +1028,20 @@
     const district = h('select', { 'aria-label': 'Район', onchange: e => { ui.district = e.target.value; renderList(); } },
       h('option', { value: '' }, 'Все районы'), DISTRICTS.map(c => h('option', { value: c }, c)));
     district.value = ui.district;
-    const scroll = h('div', { class: 'scroll book' }, h('h2', null, 'Адресная книга'), h('div', { class: 'dir' }),
-      h('button', { class: 'btn totop', onclick: () => { scroll.scrollTop = 0; } }, 'Наверх'));
+    const scroll = h('div', { class: 'scroll book' }, h('div', { class: 'dir' }),
+      h('button', { class: 'btn ghost totop', onclick: () => { scroll.scrollTop = 0; } }, 'Наверх'));
     return [h('div', { class: 'filters' },
-      h('div', { class: 'row' }, search, h('button', { class: 'btn clear', 'aria-label': 'Очистить поиск', onclick: () => { ui.q = search.value = ''; ui.district = district.value = ''; renderList(); } }, '✕')),
+      h('div', { class: 'row' }, search, h('button', { class: 'btn ghost clear', 'aria-label': 'Очистить поиск', onclick: () => { ui.q = search.value = ''; ui.district = district.value = ''; renderList(); } }, '✕')),
       district), scroll];
   }
   function bookRow(l) {
     const st = placeStatus(l);
-    return h('li', null, h('button', { class: 'place ' + st.state, 'data-loc': l.id, onclick: () => openPlace(l.id) },
-      h('span', { class: 'line' }, h('span', { class: 'pname' }, l.name), h('span', { class: 'dots' }), h('span', { class: 'paddr' }, l.address.replace(' ул.,', ','))),
-      h('span', { class: 'pmeta' }, `${l.district} · ${l.phone}`, st.opened.length ? h('em', null, actionOf(l) === 'visit' ? ' · были' : ' · звонили') : null)));
+    return h('li', null, h('button', { class: 'place ' + st.state + (l.art ? ' has-art' : ''), 'data-loc': l.id, onclick: () => openPlace(l.id) },
+      art(l.art, 'thumb'),
+      h('span', { class: 'pname' }, l.name),
+      h('span', { class: 'paddr' }, `${l.address} · ${l.district}`),
+      h('span', { class: 'pmeta' }, h('span', null, l.cat), h('span', null, l.phone)),
+      st.opened.length ? h('span', { class: 'marks' }, h('em', null, actionOf(l) === 'visit' ? 'были' : 'звонили')) : null));
   }
   function lettered(list) {
     const rows = [];
@@ -1066,15 +1068,15 @@
       return;
     }
     const group = (key, title, list) => h('details', { class: 'grp', open: ui.sect.has(key), ontoggle: e => { e.target.open ? ui.sect.add(key) : ui.sect.delete(key); } },
-      h('summary', null, title), lettered(list));
+      h('summary', null, h('span', null, title), h('small', null, String(list.length))), lettered(list));
     const initial = l => sortName(l).charAt(0).toUpperCase().replace('Ё', 'Е');
     const people = found.filter(l => l.cat === PEOPLE);
     box.replaceChildren(
-      h('button', { class: 'sect', onclick: () => app.querySelector('nav button[data-tab="map"]').click() }, 'Карта города'),
-      h('h3', { class: 'sect' }, 'Частные лица'),
+      h('button', { class: 'btn ghost big', onclick: () => app.querySelector('nav button[data-tab="map"]').click() }, 'Карта города'),
+      h('h3', null, 'Частные лица'),
       ...RANGES.map(r => [r, people.filter(l => initial(l) >= r[0] && initial(l) <= r[1])]).filter(x => x[1].length)
         .map(([r, list]) => group(r, `${r[0]}-${r[1]}`, list)),
-      h('h3', { class: 'sect' }, 'Предприятия'),
+      h('h3', null, 'Предприятия'),
       ...META.categories.filter(c => c !== PEOPLE).map(c => [c, found.filter(l => l.cat === c)]).filter(x => x[1].length)
         .map(([c, list]) => group(c, c, list)));
   }
