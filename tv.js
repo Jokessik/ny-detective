@@ -587,7 +587,21 @@
   /* ---------- boot ---------- */
   // keep the TV (or the laptop behind it) awake where the browser allows it
   const awake = () => { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request('screen').catch(() => {}); };
-  document.addEventListener('visibilitychange', () => { awake(); if (!document.hidden) reconnect(); });
+  // Many TV browsers ignore that and start their screen saver anyway, but not while a video plays.
+  // So a black, silent clip goes round in a corner, a few pixels wide. A button press lets it play unmuted,
+  // which some TVs ask for before they count it as watching.
+  const clip = h('video', { src: 'awake.mp4', loop: true, playsinline: true, preload: 'auto', 'aria-hidden': 'true',
+    style: 'position:fixed;right:0;bottom:0;width:4px;height:4px;opacity:.02;pointer-events:none;z-index:30' });
+  clip.muted = true;                                       // needed to start without a button press
+  const play = () => { const p = clip.play(); if (p) p.catch(() => { clip.muted = true; const q = clip.play(); if (q) q.catch(() => {}); }); };
+  document.body.append(clip);
+  play();
+  const unmute = () => { clip.muted = false; play(); };
+  window.addEventListener('keydown', unmute);
+  window.addEventListener('click', unmute);
+  clip.addEventListener('pause', () => { if (!document.hidden) setTimeout(play, 500); });
+  setInterval(() => { if (!document.hidden && clip.paused) play(); awake(); }, 30000);
+  document.addEventListener('visibilitychange', () => { awake(); if (!document.hidden) { play(); reconnect(); } });
   awake();
   scale();
   const code = (params.get('room') || store.get('tvroom:' + C.gid, '') || '').toUpperCase().replace(/[^A-Z]/g, '');
