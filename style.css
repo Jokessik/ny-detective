@@ -343,3 +343,11 @@ table.stats tfoot th, table.stats tfoot td { font-weight: 700; border-bottom: 0;
 .book details[open] > summary::after { content: "−"; }
 .book li.letter { top: 0; }
 .book .totop { display: block; margin: 14px auto 90px; }
+
+/* the picture map */
+svg.map.img { background: #f4f2ee; }
+svg.map.img .pin circle { fill: transparent; stroke: none; }
+svg.map.img .pin.seen circle { fill: rgba(60,140,60,.28); stroke: #2f7d32; stroke-width: 3; }
+svg.map.img .pin.sel circle { fill: none; stroke: #c22f2f; stroke-width: 4; }
+svg.map.img .lot { fill: rgba(194,47,47,.22); stroke: #c22f2f; stroke-width: 5; pointer-events: none; }
+svg.map.img .highlight { fill: none; stroke: #c22f2f; stroke-opacity: .45; stroke-width: 26; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }

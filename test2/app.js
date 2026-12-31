@@ -1545,7 +1545,59 @@
     return out;
   }
 
+  // the picture map: ready-drawn tiles with every label on them; the game only adds tap zones, marks and highlights
+  const IM = META.gamemap;
+  const mapSize = () => IM || META.map;
+  const MAX_SCALE = IM ? 1.6 : 4;
+  function imageMapBuild() {
+    const host = app.querySelector('.tab[data-tab="map"]');
+    const svg = s_('svg', { class: 'map img' });
+    const world = s_('g', {}, svg);
+    s_('image', { href: 'map/t_overview.jpg', x: 0, y: 0, width: IM.w, height: IM.h, preserveAspectRatio: 'none' }, world);
+    const tileLayer = s_('g', {}, world);
+    const lot = s_('path', { d: '', class: 'lot' }, world);
+    const hl = s_('path', { d: '', class: 'highlight' }, world);
+    const pinLayer = s_('g', {}, svg);
+    M = { host, svg, world, hl, lot, tileLayer, tiles: new Set(), s: 0, tx: 0, ty: 0, w: 0, h: 0, sel: null, raf: 0, pending: null,
+      districts: IM.districts, areas: [] };
+    M.pins = LOCS.map(l => {
+      const g = s_('g', { class: 'pin', 'data-loc': l.id }, pinLayer);
+      const c = s_('circle', { r: 12 }, g);
+      return { l, g, c };
+    });
+    mapChrome(host, svg);
+  }
+  function paintImage() {
+    const { s, tx, ty, w, h: hgt, tiles } = M;
+    if (!w) return;
+    M.world.setAttribute('transform', `translate(${tx} ${ty}) scale(${s})`);
+    const T = IM.tile;
+    if (s > 0.12) {
+      // only the pieces on screen are loaded, and they stay
+      for (let i = Math.max(0, Math.floor(-tx / s / T)); i * T < IM.w && i * T * s + tx < w; i++) {
+        for (let j = Math.max(0, Math.floor(-ty / s / T)); j * T < IM.h && j * T * s + ty < hgt; j++) {
+          if (tiles.has(`${i}_${j}`)) continue;
+          tiles.add(`${i}_${j}`);
+          s_('image', { href: `map/t_${i}_${j}.jpg`, x: i * T, y: j * T, width: Math.min(T, IM.w - i * T), height: Math.min(T, IM.h - j * T), preserveAspectRatio: 'none' }, M.tileLayer);
+        }
+      }
+    }
+    const r = Math.max(5, Math.min(22, s * 26));
+    for (const p of M.pins) {
+      const at = IM.pos[p.l.id];
+      p.x = at[0] * s + tx; p.y = at[1] * s + ty;
+      p.vis = p.x > -30 && p.y > -30 && p.x < w + 30 && p.y < hgt + 30;
+      if (!p.vis) { p.g.setAttribute('display', 'none'); continue; }
+      p.g.removeAttribute('display');
+      p.g.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
+      p.c.setAttribute('r', M.sel === p.l.id ? r + 5 : r);
+    }
+    const sel = M.sel && IM.pos[M.sel];
+    M.lot.setAttribute('d', sel ? pathOf(sel[2], true) : '');
+  }
+
   function mapBuild() {
+    if (IM) return imageMapBuild();
     const host = app.querySelector('.tab[data-tab="map"]');
     const map = META.map;
     const svg = s_('svg', { class: 'map' });
@@ -1608,6 +1660,9 @@
       const short = l.name.length > 24 ? l.name.slice(0, 23) + '…' : l.name;
       return { l, g, c, t: text(labelLayer, 'lbl-pin', short), len: short.length };
     });
+    mapChrome(host, svg);
+  }
+  function mapChrome(host, svg) {
 
     const found = h('ul', { class: 'found', hidden: true });
     const input = h('input', { type: 'search', class: 'search', placeholder: 'Найти улицу или место…', autocomplete: 'off', oninput: () => mapSearch(input, found) });
@@ -1629,10 +1684,10 @@
     if (!M) mapBuild();
     mapResize();
   }
-  const fitScale = () => Math.min(M.w / META.map.w, M.h / META.map.h);
+  const fitScale = () => Math.min(M.w / mapSize().w, M.h / mapSize().h);
   function fit() {
     M.s = fitScale();
-    M.tx = (M.w - META.map.w * M.s) / 2; M.ty = (M.h - META.map.h * M.s) / 2;
+    M.tx = (M.w - mapSize().w * M.s) / 2; M.ty = (M.h - mapSize().h * M.s) / 2;
   }
   function mapResize() {
     if (!M) return;
@@ -1642,20 +1697,20 @@
     M.w = w; M.h = hgt;
     M.svg.setAttribute('viewBox', `0 0 ${w} ${hgt}`);
     if (!M.s) {
-      M.s = Math.max(w / META.map.w, hgt / META.map.h);
-      M.tx = (w - META.map.w * M.s) / 2; M.ty = (hgt - META.map.h * M.s) / 2;
+      M.s = IM ? 0.35 : Math.max(w / META.map.w, hgt / META.map.h);
+      M.tx = (w - mapSize().w * M.s) / 2; M.ty = (hgt - mapSize().h * M.s) / 2;
     } else { M.tx += (w - oldW) / 2; M.ty += (hgt - oldH) / 2; }
     if (M.pending) { const p = M.pending; M.pending = null; p(); }
     draw();
   }
   function clamp() {
-    M.s = Math.min(4, Math.max(fitScale() * 0.9, M.s));
+    M.s = Math.min(MAX_SCALE, Math.max(fitScale() * 0.9, M.s));
     const mx = M.w / 2, my = M.h / 2;
-    M.tx = Math.min(mx, Math.max(mx - META.map.w * M.s, M.tx));
-    M.ty = Math.min(my, Math.max(my - META.map.h * M.s, M.ty));
+    M.tx = Math.min(mx, Math.max(mx - mapSize().w * M.s, M.tx));
+    M.ty = Math.min(my, Math.max(my - mapSize().h * M.s, M.ty));
   }
   function zoomAt(x, y, s) {
-    s = Math.min(4, Math.max(fitScale() * 0.9, s));
+    s = Math.min(MAX_SCALE, Math.max(fitScale() * 0.9, s));
     const k = s / M.s;
     M.tx = x - (x - M.tx) * k; M.ty = y - (y - M.ty) * k; M.s = s;
     draw();
@@ -1666,7 +1721,7 @@
   }
   function mapFocus(loc) {
     if (!M) mapBuild();
-    const run = () => { M.sel = loc.id; M.hl.setAttribute('d', ''); mapUpdate(); centerOn(loc.x, loc.y, Math.max(M.s, 1.2)); };
+    const run = () => { M.sel = loc.id; M.hl.setAttribute('d', ''); mapUpdate(); const at = IM ? IM.pos[loc.id] : [loc.x, loc.y]; centerOn(at[0], at[1], Math.max(M.s, IM ? 0.8 : 1.2)); };
     if (M.w) run(); else M.pending = run;
   }
   function mapUpdate() {
@@ -1680,7 +1735,7 @@
   }
   function draw() {
     if (!M || M.raf) return;
-    M.raf = requestAnimationFrame(() => { if (!M) return; M.raf = 0; paint(); });
+    M.raf = requestAnimationFrame(() => { if (!M) return; M.raf = 0; IM ? paintImage() : paint(); });
   }
   function clipSeg(x1, y1, x2, y2, w, h_) {
     let t0 = 0, t1 = 1;
@@ -1802,7 +1857,7 @@
     const pick = p => { M.sel = p.l.id; mapUpdate(); openPlace(p.l.id); };
     const close = near.filter(o => o.d < near[0].d + 9);
     if (close.length === 1) return pick(close[0].p);
-    if (M.s < 1.2) return zoomAt(x, y, M.s * 2);
+    if (M.s < (IM ? 0.7 : 1.2)) return zoomAt(x, y, M.s * 2);
     const wrap = h('div', { class: 'dialog-wrap', onclick: e => { if (e.target === wrap) wrap.remove(); } },
       h('div', { class: 'dialog' }, h('h3', null, 'Что здесь?'),
         close.map(o => h('button', { class: 'btn', onclick: () => { wrap.remove(); pick(o.p); } }, o.p.l.name))));
@@ -1833,7 +1888,7 @@
         const mid = a => [(a[0][0] + a[1][0]) / 2, (a[0][1] + a[1][1]) / 2];
         const dist = a => Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) || 1;
         const m0 = mid(before), m1 = mid(after);
-        const s = Math.min(4, Math.max(fitScale() * 0.9, M.s * dist(after) / dist(before)));
+        const s = Math.min(MAX_SCALE, Math.max(fitScale() * 0.9, M.s * dist(after) / dist(before)));
         const k = s / M.s;
         M.tx = m1[0] - (m0[0] - M.tx) * k; M.ty = m1[1] - (m0[1] - M.ty) * k; M.s = s;
       }
@@ -1853,13 +1908,13 @@
   function mapSearch(input, list) {
     const q = norm(input.value);
     if (q.length < 2) { list.hidden = true; return; }
-    const map = META.map;
+    const map = IM || META.map;
     const res = [];
     const done = () => { list.hidden = true; input.blur(); };
     const frame = pts => {
       const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
       const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-      const s = Math.min(1.6, (M.w - 60) / Math.max(1, x1 - x0), (M.h - 140) / Math.max(1, y1 - y0));
+      const s = Math.min(IM ? 1 : 1.6, (M.w - 60) / Math.max(1, x1 - x0), (M.h - 140) / Math.max(1, y1 - y0));
       centerOn((x0 + x1) / 2, (y0 + y1) / 2, Math.max(s, fitScale()));
     };
     const names = new Set();
@@ -1875,7 +1930,7 @@
       if (norm(d.name).includes(q)) res.push([d.name, 'район / место', () => { M.sel = null; M.hl.setAttribute('d', pathOf(d.poly, true)); mapUpdate(); frame(d.poly); }]);
     }
     for (const m of map.landmarks || []) {
-      if (norm(m.name).includes(q)) res.push([m.name, 'ориентир', () => { M.sel = null; M.hl.setAttribute('d', ''); mapUpdate(); centerOn(m.x, m.y, Math.max(M.s, 1.1)); }]);
+      if (norm(m.name).includes(q)) res.push([m.name, 'ориентир', () => { M.sel = null; M.hl.setAttribute('d', ''); mapUpdate(); centerOn(m.x, m.y, Math.max(M.s, IM ? 0.7 : 1.1)); }]);
     }
     for (const l of SORTED) if (norm(`${l.name} ${l.address}`).includes(q)) res.push([l.name, l.address, () => mapFocus(l)]);
     list.replaceChildren(...(res.length ? res.slice(0, 30).map(([name, kind, act]) => h('li', null, h('button', { onclick: () => { done(); act(); } }, h('b', null, name), h('small', null, kind))))
