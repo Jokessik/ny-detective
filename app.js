@@ -1053,32 +1053,43 @@
     }
     return h('ul', null, rows);
   }
+  // the short list is each phone's own switch; a place already visited or called never disappears
+  const SHORT = META.short && new Set(META.short);
+  let short = !!store.get('short', false);
+  const listed = id => !SHORT || !short || SHORT.has(id) || S.opens.some(o => o.loc.id === id);
+  function shortSwitch() {
+    if (!SHORT) return null;
+    return h('button', { class: 'btn ghost big', 'data-short': true, onclick: () => { short = !short; store.set('short', short); renderList(); mapUpdate(); } },
+      short ? `Короткий список включён. Показать все ${LOCS.length}` : 'Короткий список: убрать часть лишних мест');
+  }
   function renderList() {
     const box = app.querySelector('.book .dir');
     if (!box) return;
     const q = norm(ui.q), qd = /^[\d\s+\-()]{3,}$/.test(ui.q) ? digits(ui.q) : '';
     const words = q.split(/\s+/).filter(Boolean);
     const found = SORTED.filter(l => {
+      if (!listed(l.id)) return false;
       if (ui.district && l.district !== ui.district) return false;
       const hay = norm(`${l.name} ${l.address} ${l.district} ${l.cat} ${l.phone}`);
       return !words.length || words.every(w => hay.includes(w)) || (!!qd && digits(l.phone).includes(qd));
     });
     if (words.length || ui.district) {
-      box.replaceChildren(found.length ? lettered(found) : h('p', { class: 'empty' }, 'Никого не нашлось.'));
+      box.replaceChildren(short && SHORT ? h('p', { class: 'empty' }, 'Ищем по короткому списку.') : '', found.length ? lettered(found) : h('p', { class: 'empty' }, 'Никого не нашлось.'));
       return;
     }
     const group = (key, title, list) => h('details', { class: 'grp', open: ui.sect.has(key), ontoggle: e => { e.target.open ? ui.sect.add(key) : ui.sect.delete(key); } },
       h('summary', null, h('span', null, title), h('small', null, String(list.length))), lettered(list));
     const initial = l => sortName(l).charAt(0).toUpperCase().replace('Ё', 'Е');
     const people = found.filter(l => l.cat === PEOPLE);
-    box.replaceChildren(
+    box.replaceChildren(...[
+      shortSwitch(),
       h('button', { class: 'btn ghost big', onclick: () => app.querySelector('nav button[data-tab="map"]').click() }, 'Карта города'),
       h('h3', null, 'Частные лица'),
       ...RANGES.map(r => [r, people.filter(l => initial(l) >= r[0] && initial(l) <= r[1])]).filter(x => x[1].length)
         .map(([r, list]) => group(r, `${r[0]}-${r[1]}`, list)),
       h('h3', null, 'Предприятия'),
       ...META.categories.filter(c => c !== PEOPLE).map(c => [c, found.filter(l => l.cat === c)]).filter(x => x[1].length)
-        .map(([c, list]) => group(c, c, list)));
+        .map(([c, list]) => group(c, c, list))].filter(Boolean));
   }
 
   /* ----- place sheet ----- */
@@ -1586,7 +1597,7 @@
     for (const p of M.pins) {
       const at = IM.pos[p.l.id];
       p.x = at[0] * s + tx; p.y = at[1] * s + ty;
-      p.vis = p.x > -30 && p.y > -30 && p.x < w + 30 && p.y < hgt + 30;
+      p.vis = (listed(p.l.id) || M.sel === p.l.id) && p.x > -30 && p.y > -30 && p.x < w + 30 && p.y < hgt + 30;
       if (!p.vis) { p.g.setAttribute('display', 'none'); continue; }
       p.g.removeAttribute('display');
       p.g.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
