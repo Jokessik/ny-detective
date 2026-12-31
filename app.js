@@ -81,6 +81,14 @@
 
   const questionsOf = () => C.final.questions.map(q => open_(q.b));
   const maxLen = q => (q.long ? 4000 : 1200);
+  // the surnames shown were changed after the answers were written: typed words go back to the old ones for matching
+  if (META.alias) {
+    const M0 = window.Match, rules = META.alias.map(([n, o]) => [new RegExp('(^|[^а-яё])' + n + '[а-яё]{0,3}', 'gi'), '$1' + o]);
+    rules.push([/(^|[^а-яё])[еэ]лен(а|у|ы|е|ой)(?![а-яё])/gi, '$1хелен$2'], [/(^|[^а-яё])юрием(?![а-яё])/gi, '$1ульрихом'],
+      [/(^|[^а-яё])юрия(?![а-яё])/gi, '$1ульриха'], [/(^|[^а-яё])юрию(?![а-яё])/gi, '$1ульриху'], [/(^|[^а-яё])юрий(?![а-яё])/gi, '$1ульрих']);
+    const old = t => rules.reduce((s, [r, o]) => s.replace(r, o), String(t || ''));
+    window.Match = Object.assign({}, M0, { score: (t, els) => M0.score(old(t), els), lookup: (q, entries) => M0.lookup(old(q), entries) });
+  }
   // the lighter game: questions left out (by index, so shared drafts stay in place) and places that only served them
   const SIDE_Q = new Set(META.side?.q || []), SIDE_L = new Set(META.side?.loc || []);
   const mainQuestion = ref => !SIDE_Q.has(+String(ref).split('.')[0]);
